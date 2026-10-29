@@ -25,6 +25,8 @@ _ALLOWED_FUNCS = {
     "floor": math.floor, "ceil": math.ceil, "factorial": math.factorial,
 }
 _ALLOWED_CONSTS = {"pi": math.pi, "e": math.e}
+# Only these take a list literal, so operators never see a sequence ([0]*10**9).
+_SEQUENCE_FUNCS = {"sum", "min", "max"}
 _BINOPS = {
     ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul,
     ast.Div: operator.truediv, ast.FloorDiv: operator.floordiv, ast.Mod: operator.mod,
@@ -49,8 +51,6 @@ def _safe_eval_node(node):
         if node.id in _ALLOWED_CONSTS:
             return _ALLOWED_CONSTS[node.id]
         raise ValueError(f"unknown name '{node.id}'")
-    if isinstance(node, (ast.List, ast.Tuple)):
-        return [_safe_eval_node(el) for el in node.elts]
     if isinstance(node, ast.UnaryOp) and type(node.op) in _UNARY:
         return _UNARY[type(node.op)](_safe_eval_node(node.operand))
     if isinstance(node, ast.BinOp) and type(node.op) in _BINOPS:
@@ -63,7 +63,12 @@ def _safe_eval_node(node):
         name = node.func.id
         if name not in _ALLOWED_FUNCS:
             raise ValueError(f"function '{name}' is not allowed")
-        args = [_safe_eval_node(a) for a in node.args]
+        args = [
+            [_safe_eval_node(el) for el in a.elts]
+            if isinstance(a, (ast.List, ast.Tuple)) and name in _SEQUENCE_FUNCS
+            else _safe_eval_node(a)
+            for a in node.args
+        ]
         if name == "factorial" and (len(args) != 1 or not isinstance(args[0], int) or args[0] > _MAX_FACTORIAL_ARG):
             raise ValueError("factorial argument too large")
         if name == "pow" and len(args) >= 2 and isinstance(args[0], int) and isinstance(args[1], int):
