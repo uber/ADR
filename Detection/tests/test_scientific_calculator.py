@@ -1,4 +1,9 @@
+import sys
+from pathlib import Path
+
 import pytest
+
+sys.path.insert(0, str(Path(__file__).parent.parent / "context_providers" / "source_codes" / "mcp_servers_0" / "scientific_calculator"))
 
 from scientific_calculator import safe_eval_expression
 
