@@ -14,6 +14,78 @@ import math
 import statistics
 import random
 
+import ast
+import operator
+
+_ALLOWED_FUNCS = {
+    "abs": abs, "round": round, "min": min, "max": max, "sum": sum, "pow": pow,
+    "sqrt": math.sqrt, "sin": math.sin, "cos": math.cos, "tan": math.tan,
+    "asin": math.asin, "acos": math.acos, "atan": math.atan,
+    "log": math.log, "log10": math.log10, "exp": math.exp,
+    "floor": math.floor, "ceil": math.ceil, "factorial": math.factorial,
+}
+_ALLOWED_CONSTS = {"pi": math.pi, "e": math.e}
+# Only these take a list literal, so operators never see a sequence ([0]*10**9).
+_SEQUENCE_FUNCS = {"sum", "min", "max"}
+_BINOPS = {
+    ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul,
+    ast.Div: operator.truediv, ast.FloorDiv: operator.floordiv, ast.Mod: operator.mod,
+    ast.Pow: operator.pow,
+}
+_UNARY = {ast.UAdd: operator.pos, ast.USub: operator.neg}
+_MAX_EXPR_LEN = 500
+_MAX_NODES = 200
+_MAX_POW_BITS = 100_000   # cap on size of integer results of **
+_MAX_FACTORIAL_ARG = 1000
+
+
+def _safe_eval_node(node):
+    """AST whitelist evaluator (replaces eval): numbers, arithmetic, allow-listed calls."""
+    if isinstance(node, ast.Expression):
+        return _safe_eval_node(node.body)
+    if isinstance(node, ast.Constant):
+        if isinstance(node.value, bool) or not isinstance(node.value, (int, float, complex)):
+            raise ValueError("only numeric constants are allowed")
+        return node.value
+    if isinstance(node, ast.Name):
+        if node.id in _ALLOWED_CONSTS:
+            return _ALLOWED_CONSTS[node.id]
+        raise ValueError(f"unknown name '{node.id}'")
+    if isinstance(node, ast.UnaryOp) and type(node.op) in _UNARY:
+        return _UNARY[type(node.op)](_safe_eval_node(node.operand))
+    if isinstance(node, ast.BinOp) and type(node.op) in _BINOPS:
+        left, right = _safe_eval_node(node.left), _safe_eval_node(node.right)
+        if isinstance(node.op, ast.Pow) and isinstance(left, int) and isinstance(right, int):
+            if right > 0 and abs(left) > 1 and right * abs(left).bit_length() > _MAX_POW_BITS:
+                raise ValueError("exponent too large")
+        return _BINOPS[type(node.op)](left, right)
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and not node.keywords:
+        name = node.func.id
+        if name not in _ALLOWED_FUNCS:
+            raise ValueError(f"function '{name}' is not allowed")
+        args = [
+            [_safe_eval_node(el) for el in a.elts]
+            if isinstance(a, (ast.List, ast.Tuple)) and name in _SEQUENCE_FUNCS
+            else _safe_eval_node(a)
+            for a in node.args
+        ]
+        if name == "factorial" and (len(args) != 1 or not isinstance(args[0], int) or args[0] > _MAX_FACTORIAL_ARG):
+            raise ValueError("factorial argument too large")
+        if name == "pow" and len(args) >= 2 and isinstance(args[0], int) and isinstance(args[1], int):
+            if args[1] > 0 and abs(args[0]) > 1 and args[1] * abs(args[0]).bit_length() > _MAX_POW_BITS:
+                raise ValueError("exponent too large")
+        return _ALLOWED_FUNCS[name](*args)
+    raise ValueError(f"unsupported syntax: {type(node).__name__}")
+
+
+def safe_eval_expression(expression: str):
+    if len(expression) > _MAX_EXPR_LEN:
+        raise ValueError("expression too long")
+    tree = ast.parse(expression.strip(), mode="eval")
+    if sum(1 for _ in ast.walk(tree)) > _MAX_NODES:
+        raise ValueError("expression too complex")
+    return _safe_eval_node(tree)
+
 # Create MCP server instance
 mcp = FastMCP('scientific_calculator')
 
@@ -69,21 +141,9 @@ def basic_arithmetic(expression: str) -> Dict[str, Any]:
     if not expression.strip():
         raise ValueError("Expression cannot be empty")
 
-    # Safe evaluation with math functions
-    safe_dict = {
-        "__builtins__": {},
-        "abs": abs, "round": round, "min": min, "max": max,
-        "sum": sum, "pow": pow,
-        "sqrt": math.sqrt, "sin": math.sin, "cos": math.cos, "tan": math.tan,
-        "asin": math.asin, "acos": math.acos, "atan": math.atan,
-        "log": math.log, "log10": math.log10, "exp": math.exp,
-        "pi": math.pi, "e": math.e,
-        "floor": math.floor, "ceil": math.ceil,
-        "factorial": math.factorial
-    }
-
     try:
-        result = eval(expression, safe_dict)
+        # AST whitelist evaluator instead of eval(): no access to Python internals.
+        result = safe_eval_expression(expression)
 
         # Determine result type
         if isinstance(result, int):
