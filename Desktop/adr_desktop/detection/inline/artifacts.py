@@ -24,6 +24,9 @@ from ..operation import PATH_KEYS, SHELL_TOOLS, literal_shell_files, resolve_pat
 from ..ports import AgentConfig
 from .feed.api_v1 import normalize_endpoint, normalize_package_name, normalize_registry
 
+SYSTEM_NPMRC = Path("/etc/npmrc")
+PREFIX_NPMRC = (Path("/opt/homebrew/etc/npmrc"), Path("/usr/local/etc/npmrc"))
+SYSTEM_PIP = Path("/etc/pip.conf")
 READ_TOOLS = {"read", "read_file", "view"}
 _ASSIGNMENT = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)=(.*)", re.S)
 _PYTHON = re.compile(r"python(?:[23](?:\.\d+)?)?")
@@ -471,8 +474,7 @@ def _registry(ecosystem, name, cwd, env, explicit, extra, budget, *, uv=False,
         paths = [config_path(env.get("NPM_CONFIG_USERCONFIG") or env.get("npm_config_userconfig")
                              or home / ".npmrc"),
                  config_path(env.get("NPM_CONFIG_GLOBALCONFIG") or env.get("npm_config_globalconfig")
-                             or "/etc/npmrc"),
-                 Path("/opt/homebrew/etc/npmrc"), Path("/usr/local/etc/npmrc")]
+                             or SYSTEM_NPMRC), *PREFIX_NPMRC]
         global_setting = env.get("npm_config_global", env.get("NPM_CONFIG_GLOBAL", "false"))
         if global_setting not in ("false", "true", "0", "1"):
             raise ValueError("registry_unresolved")
@@ -499,7 +501,7 @@ def _registry(ecosystem, name, cwd, env, explicit, extra, budget, *, uv=False,
         config_file = env.get("PIP_CONFIG_FILE")
         config_home = config_path(env.get("XDG_CONFIG_HOME") or home / ".config")
         paths = [] if uv or config_file == os.devnull else [
-            Path("/etc/pip.conf"), config_home / "pip/pip.conf", home / ".pip/pip.conf",
+            SYSTEM_PIP, config_home / "pip/pip.conf", home / ".pip/pip.conf",
             home / "Library/Application Support/pip/pip.conf",
         ]
         if config_file and config_file != os.devnull and not uv:

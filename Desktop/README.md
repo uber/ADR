@@ -28,10 +28,14 @@ the distinction between a development artifact and a public release.
 **Setup & settings** is the home for capture and agent connections:
 
 - **Local capture** builds searchable history without installing an agent plugin.
-- **Protection → Connect installed agents** installs the combined history,
-  credential, and protection integration after you approve its access. The top
-  bar lists configured agents and opens this shared setup; detailed hook
-  diagnostics do not repeat on feature pages.
+- **Protection → Connect** installs hooks for one agent, with no history search
+  or credential use by default. **Manage access** lets you enable either later.
+  **Test protection** checks two harmless reads with your agent after restart.
+- **Security Center** on Overview links recent decisions to their source pages.
+  **Preview recent matches** in the rule editor compares your proposed path with
+  recorded paths from up to 100 pre-tool checks. This is a literal comparison,
+  not rule replay: it does not predict aliases, recursive searches, precedence,
+  or unobserved operations. Preview does not change enforcement.
 - **AI inventory** runs only when you request a scan. **Security reviews** has
   separate data-sharing consent and usage limits.
 
@@ -67,8 +71,7 @@ the existing core; separating code does not add a daemon for each feature.
   mode. Browser reload preserves reading position and expanded transcript details;
   there is no separate global refresh control.
 - **ADR Context**, an agent-facing capability for opt-in search across captured
-  agents and projects on the device. The same ADR plugin includes vault commands
-  and protection hooks. A separate Context UI is P2.
+  agents and projects on the device. Vault commands are a separate opt-in. A separate Context UI is P2.
 - Consecutive tool calls appear in a single expandable activity group.
   Parser-generated tool-only placeholder text is hidden in the view, not
   removed from stored history or exports.
@@ -184,7 +187,7 @@ Protection → Custom artifact list**.
   Existing settings/hooks are preserved and backed up. Restart the agent after
   installing or removing a hook.
 - Bounded pre-read checks recognize common credential formats. Supported
-  post-tool hooks withhold a matching result before model delivery and direct
+  post-tool hooks request replacement of a matching result before model delivery and direct
   the agent to the vault. Findings record credential types, never matched
   values. See [hook support and limits](docs/HOOKS.md).
 - Resolve relative paths and symlinks; check protected-file hard links and
@@ -222,13 +225,11 @@ is not silently labeled protected. See [the security model](docs/SECURITY.md).
 - Entries refresh after saving, removing, or recovering a credential. **Storage
   & recovery** retains a manual recheck for interrupted saves or restored files,
   rather than showing it as an everyday action for healthy entries.
-- **Connect installed agents** installs one ADR plugin for all detected,
-  supported CLIs. It includes `adr_list_environment`, `adr_run_command`, history
-  search, and hooks. There is no per-project, per-key, or separate vault setup.
-- All saved variables, including future additions, are available to connected
-  agents. Local Bash/child programs receive real values; the model receives
-  names and filtered output. Ordinary shell tools do not inherit the vault;
-  the plugin guides credential-dependent work through the ADR runner.
+- In **Setup & settings → Protection**, choose **Manage access → Use saved credentials**.
+  Select variables and keep per-command approval, or explicitly choose all
+  current and future variables and/or automatic use. You can limit the starting
+  folder to a project. Local programs receive real values, not just names;
+  that folder is not a sandbox. Ordinary agent shells do not inherit the vault.
 - The native runner filters selected values and common encoded echoes before
   returning stdout/stderr. It has a 60-second maximum, a 64 KiB combined output
   bound, and process-group cleanup. Code can consume the environment in the
@@ -293,24 +294,20 @@ The app appears as a shield and **ADR** in the menu bar. Choose **Open ADR
 Insights**. Its private, one-time link authenticates the local browser; there is
 no operator-token copy/paste step.
 
-1. Open **Setup & settings → Start local capture** to opt into reading supported
-   agents' existing logs. You can also start/pause capture from the menu bar.
-2. Choose **Setup & settings → Protection → Connect installed agents**, or run
-   `adr-desktop connect all --allow-agent-access`. This installs protection,
-   Context, and vault command tools together. Restart/trust the integration, then add starter
-   protections or custom rules in **File protection**. A saved hook
-   configuration is shown separately from an observed hook report.
-3. In **Credential vault**, add a variable. Connected agents can use it
-   immediately, with no extra configuration. Credential-dependent Bash/code
-   runs through the plugin's `adr_run_command` tool.
-4. Ask your connected agent to search earlier conversations. Its ADR Context
-   tools can search messages and tool activity across captured agents. There
-   is no separate history-MCP screen or manual MCP-configuration step.
+1. In **Setup & settings → Protection**, choose **Connect** next to an agent.
+   Leave optional access off. Equivalent CLI: `adr-desktop connect codex --protection-only`.
+2. Restart the agent and review its trust prompts. Use **Check trust** for Codex
+   or **Check activation** for opencode v2. Choose **Test protection**, then add
+   starter or individual rules in **File protection**. Test results apply
+   only to the two test reads; a configured plugin may not be loaded.
+3. Optionally start **Local capture** to search existing logs yourself. To let an
+   agent search them, separately enable **Search captured history** in **Manage access**.
+4. Optionally save a variable in **Credential vault** and allow it for a specific agent.
+   Review the scope before granting access. Reconnect and restart after changes.
 
-One setup action authorizes the combined integration. Old history-only
-capabilities are replaced on successful upgrade, not silently widened.
-Earlier manually configured project/API/selected-variable connections retain
-their original scopes. See [agent integration](docs/AGENT_INTEGRATION.md).
+See [agent integration](docs/AGENT_INTEGRATION.md) for scopes and recovery,
+[manual updates](docs/CI.md#updating-a-community-preview) for preview builds and
+[decision-model direction](docs/DECISION_MODEL.md) for the proposal, not a shipped feature.
 
 The app does not automatically install hooks, enable login startup, import
 secrets, or turn on collection on first launch. **Start at login** is a separate

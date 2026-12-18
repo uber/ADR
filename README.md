@@ -12,9 +12,9 @@ ADR is **deployed in production at Uber**, and the accompanying paper was accept
 on their own device. Its macOS menu-bar app combines local **ADR Insights**,
 opt-in **file-protection hooks** for Claude Code, Codex, opencode, and Copilot CLI,
 and an **encrypted local credential vault** for agent commands and scoped API
-requests. The ADR agent integration bundles protection hooks
-with **ADR Context**, a read-only MCP service for agents to search captured
-conversations across agents and projects on the device.
+requests. New agent connections start with **protection only**. In Setup, users can
+independently grant **ADR Context** search or command access to selected vault
+variables. A guided two-file check helps users verify a read denial.
 It reuses the existing collectors and keeps their captures on device without
 ADR product telemetry. Optional **Security reviews** run the user's local
 Claude Code or Codex CLI; only after explicit consent do they send selected
@@ -28,8 +28,9 @@ for `main`.
 open a successful run, then choose the Apple Silicon (`arm64`) or Intel
 (`x86_64`) build under **Artifacts**. The binaries are hosted in GitHub Actions,
 not GitHub Releases or Git history. Downloads require GitHub sign-in and are
-retained for 14 days. These are ad-hoc-signed, non-notarized developer builds;
-see the [download and verification instructions](Desktop/docs/CI.md#trying-a-preview).
+retained for up to 90 days for new builds. These are ad-hoc-signed, non-notarized developer builds;
+see the [download and verification instructions](Desktop/docs/CI.md#trying-a-preview)
+and [manual update guide](Desktop/docs/CI.md#updating-a-community-preview).
 
 Desktop does not replace ADR's enterprise components or an operating-system
 sandbox. Read the [preview scope, setup, and verification guide](Desktop/README.md)

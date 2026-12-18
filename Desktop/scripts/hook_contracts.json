@@ -1,0 +1,21 @@
+{
+  "Bash": "85e2ddb46c29571160899716490bdf4925db5a9cf263f0f5ce1a60e1c22cc526",
+  "FileEdit": "edc9475f344fec8ac2b66f0464b37643051f5e5c62c1e1d5010d685d6b2f3074",
+  "FileRead": "6ae481c60eef7d6f0a275a9a3708bf1e30f6496699f3d65627e30d5c797a1467",
+  "FileWrite": "0149d95d6e1adcb4499514b7e163d7eb43bf91ff2d4ca7a9e0fc836f829bcf9e",
+  "Glob": "6ce2c72bbc8ec3505ad23d16bc7b1680e9efde20bf0c9f32bc17436b7f706b85",
+  "Grep": "3109a5a4f88343f30dfcf43f8aefcfb58f65bd6570b1994edceff3476bc9c973",
+  "OpenCode.MCPEditor": "e6bc04dfc7dd4e728ecae5c44387d5da40dcdee4cd9378a1101d37a4711424b4",
+  "OpenCode.ToolHooks": "c0cf9b075120038b22782ed50f2cd1d5b38228b596467678058f209eab8cd3f6",
+  "PostToolUseHookSpecificOutput": "2274b8bc1b8916728470fed945866995efb3ccc1edcd86122f91de7e26b67262",
+  "PreToolUseHookInput": "ecc3f0697cf6768289d4dd909318e45b6925c7b5dc24e87f66ce00a1d516772b",
+  "UserPromptSubmitHookInput": "7b7ce053a46afc86c9ef12ee5c01a80e01a5dc0daee06e51bed59f8a1759605b",
+  "WebFetch": "a4e16d8e8835b04aaa6eae69f83b591052632b1ff12cef4c607666884e12baca",
+  "WebSearch": "705ecb17eac0f7c3a063c22cdb634b34935f7565fcc3b0d9ab94d40619fdc701",
+  "post-tool-use.command.input.schema.json": "de9436a9a2c643282a336e0b1d2327a2dcb1d0f13700dd689ef07722a0fa0b3a",
+  "post-tool-use.command.output.schema.json": "fc2b23fa02a5b25bfb4d87887f0b272e69a0e2fe40ac9eb9b6c1647d66a736fe",
+  "pre-tool-use.command.input.schema.json": "11d5953ab69c54865124de8f31ac765d411a08e03283d0e3fad86fe9005a38df",
+  "pre-tool-use.command.output.schema.json": "3e59bc2299c6b359feeae4971555056f2cd2d92d0c105e5143d80b7b93fe5a3f",
+  "user-prompt-submit.command.input.schema.json": "00b49ff32a27166e3411c47706fa52fd695502c1449518c56082ff0a8941a4f2",
+  "user-prompt-submit.command.output.schema.json": "20f2dda8495a0d016442f870f5e060282a73190f655fd098dd5df3b4f1efcc8d"
+}

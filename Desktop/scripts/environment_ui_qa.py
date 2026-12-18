@@ -49,7 +49,7 @@ def check_environment_vault(page, runtime, screenshots):
         assert len(runtime.environment_vault.permitted(grant)) == 1
     page.get_by_role("button", name="Add credential", exact=True).click()
     next_entry = page.get_by_role("dialog", name="Add a credential", exact=True)
-    expect(next_entry).to_contain_text("Every agent connected through the ADR plugin")
+    expect(next_entry).to_contain_text("Only agents with access to all current and future variables")
     next_entry.get_by_role("button", name="Close dialog", exact=True).click()
     response = page.request.post(
         f"http://127.0.0.1:{runtime.port}/api/hooks/prompt-check",

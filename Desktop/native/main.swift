@@ -222,7 +222,11 @@ final class LineFramer: @unchecked Sendable {
             NSApp.activate(ignoringOtherApps: true)
             let alert = NSAlert()
             alert.messageText = "Connect ADR to \(arguments["harness"] as? String ?? "this agent")?"
-            alert.informativeText = """
+            alert.informativeText = arguments["protection_only"] as? Bool == true ? """
+            Install protection hooks only. They check supported operations, outputs and prompts locally.
+            No history search or credential use is granted. Existing ADR plugin access for this agent will be revoked.
+            Restart the agent and review its trust prompts.
+            """ : """
             This installs one ADR plugin for protection and conversation search.
 
             The agent can search and read captured conversations across all agents and projects on this device. History may contain sensitive information.

@@ -233,7 +233,7 @@ jobs:
             Desktop/dist/preview/SHA256SUMS
           if-no-files-found: error
           compression-level: 0
-          retention-days: 14
+          retention-days: 90
       - name: Preview scope
         env:
           ADR_ARCH: ${{ matrix.arch }}

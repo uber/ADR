@@ -57,11 +57,13 @@ def command_event(tmp_path, command="npm install fixture-package@1.2.3", harness
 
 
 @pytest.fixture(autouse=True)
-def isolate_registries(monkeypatch, runtime):
+def isolate_registries(monkeypatch, runtime, system_registries):
     monkeypatch.setenv("HOME", str(Path.home()))
     for key in tuple(os.environ):
         if key.lower().startswith(("pip_", "npm_config_", "uv_")) or key == "VIRTUAL_ENV":
             monkeypatch.delenv(key)
+    # The actual guardian starts a new Python process outside pytest's monkeypatches.
+    monkeypatch.setenv("NPM_CONFIG_GLOBALCONFIG", str(system_registries / "npmrc"))
 
 
 @pytest.mark.parametrize("harness", ["codex", "claude", "copilot", "opencode"])

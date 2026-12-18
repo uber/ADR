@@ -1,6 +1,6 @@
 # Credentials as environment variables
 
-Save a value in ADR, give it a variable name, and use it from any agent connected
+Save a value in ADR, give it a variable name, and allow a specific agent to use it
 through the ADR plugin. Local programs are allowed to receive the real credential.
 The boundary is model submission: values should not be copied into prompts, tool
 arguments, or returned results sent to an LLM provider.
@@ -63,28 +63,23 @@ Claude Code, Codex, opencode, and GitHub Copilot CLI in one action. Missing or
 failed installations are reported separately; they are not shown as protected.
 Restart the agents afterward and review their native plugin/hook trust prompts.
 
-That one setup action includes history search, protection hooks, and automatic
-use of all saved environment variables, including values added later. There are
-no project, per-key, or separate vault-MCP forms. Saving a new value makes it
-available immediately; there is no reconnect or per-use vault approval.
-
-Your own file rules and optional command-approval policy still apply. The agent
-supplies an absolute working directory for each command, so the same integration
-works across projects. This is not an OS filesystem or network sandbox.
-
-The upgrade replaces an existing plugin's history-only capability after a
-successful installation. Previously issued read-only tokens are never widened
-in place. Older manual vault/API-only connections keep their existing scopes.
+New connections start with protection only. Choose **Manage access** on an agent,
+turn on **Use saved credentials** and select the variables needed. Each command
+asks for approval unless automatic use is explicitly selected. New variables
+are not shared unless you choose **All current and future variables**. You may
+limit the command's starting folder to a project; this is not an OS sandbox.
+Local programs receive real values. File rules still apply. Search permission is
+separate and older manual vault/API-only connections keep their existing scopes.
 
 The agent receives these tools:
 
 | Tool | What it does |
 | --- | --- |
-| `adr_list_environment` | Lists all saved variable names and labels, never values |
+| `adr_list_environment` | Lists permitted variable names and labels, never values |
 | `adr_run_command` | Runs Bash with those variables and returns filtered output |
 | `adr_status` | Shows the integration's capabilities |
 
-The same MCP server also includes `adr_search_conversations`,
+Only with history permission, the same MCP server also includes `adr_search_conversations`,
 `adr_list_conversations`, and `adr_get_conversation`.
 
 For example, ask:

@@ -7,6 +7,7 @@ import re
 import shlex
 import sys
 import threading
+import time
 from pathlib import Path
 
 from .config import command_prefix, utcnow
@@ -22,7 +23,7 @@ from .integrations.agents import (
     opencode_plugin_installed,
     plugin_root,
 )
-from .integrations.events import event_fields, hook_output
+from .integrations.events import claude_shape, codex_scope, event_fields, hook_output
 from .local_client import request
 from .mcp_trust import trusted_grant_id
 from .protection.contracts import DENIAL_REASONS, Decision
@@ -45,6 +46,15 @@ def _is_ours(command: dict) -> bool:
 
 def _claude_ours(group: dict) -> bool:
     return any(_is_ours(hook) for hook in group.get("hooks", []) if isinstance(hook, dict))
+
+
+def require_claude_checks(groups):
+    """Only ADR's own synchronous gates, never unrelated commands or Codex hooks."""
+    for event in ("PreToolUse", "UserPromptSubmit"):
+        for group in groups[event]:
+            for hook in group.get("hooks", []):
+                if isinstance(hook, dict) and _is_ours(hook):
+                    hook["onFailure"] = "block"
 
 
 def install(
@@ -178,6 +188,8 @@ def install(
             "statusMessage": "ADR: check prompt for credentials",
         }]})
         hooks["UserPromptSubmit"] = prompt_groups
+        if harness == "claude":
+            require_claude_checks(hooks)
     backup = None
     if old is not None:
         backup = state_dir / "backups" / f"{harness}-{hashlib.sha256(old).hexdigest()[:16]}.json"
@@ -262,6 +274,18 @@ def uninstall(harness: str, state_dir: Path, home: Path | None = None) -> dict:
     return {"removed": changed, "path": str(target)}
 
 
+def claude_failure_policy_installed(state_dir):
+    try:
+        groups = read_private_json(bundle_root(state_dir, "claude") / "hooks/hooks.json")["hooks"]
+        for event in ("PreToolUse", "UserPromptSubmit"):
+            commands = [h for group in groups[event] for h in group["hooks"] if _is_ours(h)]
+            if not commands or any(h.get("onFailure") != "block" for h in commands):
+                return False
+        return True
+    except (OSError, ValueError, KeyError, AttributeError, TypeError):
+        return False
+
+
 def installed(harness: str, home: Path | None = None, *, phase="pre", state_dir: Path | None = None) -> bool:
     if phase == "prompt" and harness not in ("claude", "codex"):
         return False
@@ -303,6 +327,14 @@ def _current_hook_policy(state_dir: Path, harness: str):
     snapshot = read_private_json(state_dir / "policy.json", maximum=1024 * 1024)
     if not isinstance(snapshot, dict) or snapshot.get("version") != 1:
         raise ValueError("Unsupported policy version")
+    # A temporary additive rule; never edit or replace the saved policy for a test.
+    try:
+        check = read_private_json(state_dir / "read-test.json", maximum=16384)
+        if (check["harness"] == harness and check["revision"] == snapshot["revision"]
+                and time.time() < check["expires"] and check["rule"]["action"] == "block"):
+            snapshot["rules"].append(check["rule"])
+    except (OSError, ValueError, KeyError, TypeError):
+        pass  # No active test. Normal policy remains authoritative.
     root = plugin_root(state_dir, harness)
     if root:
         snapshot.setdefault("control_paths", []).append([str(root), "directory"])
@@ -338,10 +370,12 @@ def run_hook(state_dir: Path, harness: str, guard_protocol=False, phase="pre") -
 
     threading.Thread(target=watchdog, daemon=True).start()
     failure_code = "invalid_request"
+    remote = review = False
     try:
         event = strict_json(sys.stdin.buffer.read(MAX_JSON_BYTES + 1))
         if not isinstance(event, dict):
             raise ValueError("Expected a hook event")
+        remote, review = codex_scope(event, harness)
         failure_code = "policy_unavailable"
         snapshot = _current_hook_policy(state_dir, harness)
         failure_code = "invalid_request"
@@ -410,7 +444,12 @@ def run_hook(state_dir: Path, harness: str, guard_protocol=False, phase="pre") -
                     decision.decision, decision.reason = "deny", VAULT_MESSAGE
                     decision.credential_kinds = sorted(set(kinds))
             if decision.decision == "ask" and harness != "claude":
-                if len(canonical(event).encode()) > 16384 or detect_credentials(event):
+                if review:
+                    # A recorded proposal must never open a native approval dialog.
+                    decision.decision = "deny"
+                    decision.reason_code = "approval_denied"
+                    decision.reason = "A review cannot authorize an Ask rule"
+                elif len(canonical(event).encode()) > 16384 or detect_credentials(event):
                     decision.decision, decision.reason = (
                         "deny",
                         "ADR requires a smaller, credential-free request",
@@ -487,8 +526,17 @@ def run_hook(state_dir: Path, harness: str, guard_protocol=False, phase="pre") -
         protocol = "secret" if decision.credential_kinds else decision.decision
         if protocol == "deny" and decision.reason_code in DENIAL_REASONS:
             protocol = f"deny:{decision.reason_code}"
+        if phase == "post" and harness == "claude" and decision.decision != "pass":
+            protocol = "claude:" + claude_shape(decision.tool)
+            if protocol == "claude:stop":
+                decision.reason = "ADR requested a turn stop; result replacement is not confirmed."
         print(protocol if guard_protocol else json.dumps(hook_output(decision, harness)), flush=True)
         emitted.set()
+    if remote or review:
+        # Post-tool text can still be withheld, but these events are not local
+        # execution receipts, verification evidence or vault attribution.
+        finished.set()
+        return 0
     # Enforcement is already decided; offline audit delivery must not block it.
     try:
         auth = read_private_json(state_dir / "hook-access.json", maximum=16384)
@@ -497,7 +545,8 @@ def run_hook(state_dir: Path, harness: str, guard_protocol=False, phase="pre") -
             "POST",
             "/api/hooks/events",
             token=auth["token"],
-            payload={"harness": harness, **decision.as_dict()},
+            # Evaluate all targets before bounding the activity preview.
+            payload={"harness": harness, **decision.as_dict(), "paths": decision.paths[:16]},
             timeout=0.3,
         )
     except Exception:

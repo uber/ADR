@@ -716,3 +716,11 @@ td strong { font-weight: 550; display: block; margin-bottom: 4px; }
   .toast { background: #d9e9df; color: #173721; }
   .toast.error { background: #874441; color: white; }
 }
+
+/* Agent access and guided verification */
+.access-group { display: grid; gap: 8px; min-width: 0; }
+.access-group[hidden], .field[hidden] { display: none; }
+.integration-list > li { flex-wrap: wrap; }
+.integration-list > li > div { flex-basis: 200px; }
+.agent-actions { flex-wrap: wrap; grid-column: 1 / -1; }
+.read-test-prompt { white-space: pre-wrap; overflow-wrap: anywhere; padding: 14px; margin: 0; background: var(--surface-soft); font-size: 12px; line-height: 1.6; border-radius: 8px; user-select: all; }

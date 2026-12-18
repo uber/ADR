@@ -61,6 +61,14 @@ def read_receipt(state_dir: Path, harness: str):
     return value
 
 
+def access_revision(receipt, active):
+    """Reject a pending edit after a configuration change or manual revocation."""
+    if not receipt:
+        return ""
+    revision = receipt.get("revision", receipt.get("updated_at", ""))
+    return f"revoked:{revision}" if receipt.get("grant_id") and not active else revision
+
+
 def bundle_root(state_dir, harness):
     return directory(state_dir, harness) / "catalog" / "plugins" / PLUGIN_NAME
 

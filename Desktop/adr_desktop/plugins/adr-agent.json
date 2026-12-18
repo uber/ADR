@@ -8,10 +8,9 @@
   "interface": {
     "displayName": "ADR",
     "shortDescription": "One plugin for agent security and observability.",
-    "longDescription": "Search local conversations, use saved credentials in local commands, and apply your file-protection rules. Credentials reach local programs; filtered output reaches the model. No per-key or per-project setup.",
+    "longDescription": "Apply local protection rules. History and credentials require additional permission.",
     "developerName": "ADR Project Contributors",
     "category": "Productivity",
-    "capabilities": ["Read", "Write"],
-    "defaultPrompt": ["Find the earlier conversation about this task."]
+    "capabilities": ["Read", "Write"]
   }
 }

@@ -264,7 +264,7 @@ class EnvironmentVault:
             raise ValueError("Use $VARIABLE references in commands, not pasted credential values")
         if not self.native.connected:
             raise NativeUnavailable("Open the ADR menu-bar app before running a credential-backed command")
-        if grant["kind"] == "agent":
+        if grant["kind"] == "agent" and not grant["project"]:
             if not cwd or not Path(cwd).is_absolute():
                 raise ValueError("Supply the command's absolute working directory in cwd")
             directory = resolve_path(cwd, str(Path.home()))
@@ -273,8 +273,8 @@ class EnvironmentVault:
         else:
             root = resolve_path(grant["project"], str(Path.home()))
             directory = resolve_path(cwd or str(root), str(root))
-        if grant["kind"] != "agent" and (not directory.is_dir() or not directory.is_relative_to(root)):
-            raise PermissionError("The working directory must be inside this connection's project")
+            if not directory.is_dir() or not directory.is_relative_to(root):
+                raise PermissionError("The working directory must be inside this connection's project")
         if not self.slots.acquire(blocking=False):
             raise ValueError("ADR is already running two credential-backed commands; try again shortly")
         identifier = new_id()

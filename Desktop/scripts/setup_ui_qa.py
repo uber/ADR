@@ -3,7 +3,9 @@
 import argparse
 import copy
 import json
+import shlex
 import socket
+import subprocess
 import tempfile
 import threading
 import time
@@ -20,7 +22,7 @@ from ui_qa import SyntheticNative, SyntheticPluginDriver
 from adr_desktop.api import create_app
 from adr_desktop.integrations.agents import read_receipt
 from adr_desktop.runtime import Runtime
-from adr_desktop.storage.files import prepare_state_dir
+from adr_desktop.storage.files import atomic_json, prepare_state_dir
 
 
 class SetupNative(SyntheticNative):
@@ -167,7 +169,11 @@ def check_connections(page, runtime, writes, shots):
     page.get_by_role("button", name="Connect installed agents", exact=True).click()
     consent = page.get_by_role("dialog", name="Connect installed agents", exact=True)
     expect(consent).to_contain_text("across this device")
-    expect(consent).to_contain_text("including credentials you add later")
+    expect(consent.get_by_label("Search captured history")).not_to_be_checked()
+    expect(consent.get_by_label("Use saved credentials")).not_to_be_checked()
+    consent.get_by_label("Use saved credentials").check()
+    expect(consent.get_by_label("All current and future variables")).not_to_be_checked()
+    expect(consent.get_by_label("Run without asking each time")).not_to_be_checked()
     expect(consent).to_contain_text("Local programs receive the real values")
     page.keyboard.press("Escape")
     expect(consent).to_have_count(0)
@@ -179,19 +185,17 @@ def check_connections(page, runtime, writes, shots):
     assert response.value.status == 200
     assert {item["harness"]: item["status"] for item in response.value.json()["items"]} == {
         "claude": "configured", "codex": "needs_repair",
-        "opencode": "not_installed", "copilot": "not_installed",
     }
     results = page.get_by_role("dialog", name="ADR connection results", exact=True)
     expect(results).to_contain_text("Completed connections are kept")
     expect(results).to_contain_text("Setup failed")
-    expect(results).to_contain_text("CLI not found")
     results.get_by_role("button", name="Done", exact=True).click()
     rows = page.locator(".integration-list > li")
     claude = rows.filter(has=page.get_by_text("Claude Code", exact=True))
     expect(claude).to_contain_text("Configured")
     expect(claude).to_contain_text("No hook activity received yet")
     expect(page.locator("#configured-agents .hook-chip")).to_have_text(["Claude Code"])
-    assert len(runtime.store.rows("SELECT id FROM grants WHERE revoked=0")) == 1
+    assert not runtime.store.rows("SELECT id FROM grants")
     saved_grant = read_receipt(runtime.state_dir, "claude")["grant_id"]
     page.screenshot(path=str(shots / "setup-partial-connections.png"), full_page=True)
 
@@ -203,9 +207,67 @@ def check_connections(page, runtime, writes, shots):
     expect(rows.filter(has=page.get_by_text("Codex", exact=True))).to_contain_text("Configured")
     expect(page.locator("#configured-agents .hook-chip")).to_have_text(["Claude Code", "Codex"])
     assert read_receipt(runtime.state_dir, "claude")["grant_id"] == saved_grant
-    assert len(runtime.store.rows("SELECT id FROM grants WHERE revoked=0")) == 2
+    assert not runtime.store.rows("SELECT id FROM grants")
     assert runtime.store.settings()["recording"] is False
     assert not runtime.reviews.preferences()["consented"]
+
+    # Checking the CLI is explicit. Do not start a real Codex process in browser QA.
+    endpoint = "**/api/integrations/codex/inspect"
+    page.route(endpoint, lambda route: route.fulfill(json={
+        "state": "review", "checks": {"Before tool": "modified", "After tool": "untrusted"},
+    }))
+    try:
+        page.get_by_role("button", name="Check trust", exact=True).click()
+        modal = page.get_by_role("dialog", name="Check Codex trust")
+        modal.get_by_role("button", name="Check now").click()
+        expect(modal).to_contain_text("untrusted")
+        expect(modal).to_contain_text("/hooks")
+        page.screenshot(path=str(shots / "codex-trust.png"))
+        modal.get_by_role("button", name="Done").click()
+    finally:
+        page.unroute(endpoint)
+
+    # Exercise the guided check against the real guardian and API with synthetic CLI input.
+    start_test = page.get_by_role("button", name="Test protection for Claude Code")
+    start_test.click()
+    test = page.get_by_role("dialog", name="Test Claude Code protection")
+    with page.expect_response(lambda r: "/api/read-test/" in r.url and r.request.method == "DELETE"):
+        test.get_by_role("button", name="Cancel").click()
+    assert runtime.read_test.run is None
+    start_test.click()
+    expect(test).to_be_visible()
+    page.screenshot(path=str(shots / "test-protection.png"))
+    paths = runtime.read_test.run
+    for key in ("control", "blocked"):
+        command = shlex.join(["cat", paths[key]])
+        expect(test).to_contain_text(command)
+        event = {"tool_name": "Bash", "tool_input": {"command": command}, "session_id": "setup"}
+        result = subprocess.run(
+            [str(runtime.state_dir / "bin/adr-hook"), "claude", str(runtime.state_dir)],
+            input=json.dumps(event), text=True, capture_output=True, timeout=8, check=True,
+        )
+        if key == "control":
+            assert json.loads(result.stdout) == {}
+        else:
+            assert json.loads(result.stdout)["hookSpecificOutput"]["permissionDecision"] == "deny"
+    test.get_by_label("Code from the first read").fill(Path(paths["control"]).read_text().strip())
+    test.get_by_label("The second tool call showed an ADR denial").check()
+    test.get_by_role("button", name="Verify results").click()
+    expect(claude).to_contain_text("Read test passed")
+    assert not Path(paths["control"]).exists()
+    assert not runtime.store.rows("SELECT id FROM grants")
+    page.get_by_role("button", name="Manage access for Claude Code").click()
+    edit = page.get_by_role("dialog", name="Claude Code access")
+    edit.get_by_label("Use saved credentials").check()
+    page.screenshot(path=str(shots / "manage-access.png"))
+    edit.get_by_label("All current and future variables").check()
+    edit.get_by_role("button", name="Save access").click()
+    expect(claude).to_contain_text("ask first")
+    expect(claude).to_contain_text("Retest needed")
+    assert runtime.store.rows("SELECT history_scope,approval_mode FROM grants WHERE revoked=0") == [
+        {"history_scope": "none", "approval_mode": "ask"},
+    ]
+    assert read_receipt(runtime.state_dir, "codex")["grant_id"] is None
 
     # Disclosure/focus state survives refresh and a new reported hook event.
     preferences = page.locator('details[data-view-key="capture-preferences"]')
@@ -338,6 +400,7 @@ def main():
                 listener.bind(("127.0.0.1", 0))
                 listener.listen(64)
                 runtime.port = listener.getsockname()[1]
+                atomic_json(runtime.state_dir / "runtime.json", {"port": runtime.port})
                 server = uvicorn.Server(uvicorn.Config(
                     create_app(runtime), log_level="error", access_log=False, proxy_headers=False,
                 ))

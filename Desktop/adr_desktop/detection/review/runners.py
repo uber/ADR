@@ -53,7 +53,7 @@ class JsonProcess:
     ``launcher`` is the argv that starts ADR's command line, whose ``review-supervise``
     subcommand stops the CLI when this process goes away."""
 
-    def __init__(self, argv, cwd, cancel, seconds=120, *, launcher, document=False):
+    def __init__(self, argv, cwd, cancel, seconds=120, *, launcher, document=False, env=None):
         self.cancel = cancel
         self.deadline = time.monotonic() + seconds
         self.events = queue.Queue(maxsize=256)
@@ -79,7 +79,7 @@ class JsonProcess:
             self.process = subprocess.Popen(
                 argv,
                 cwd=cwd,
-                env=child_environment(),
+                env=child_environment() if env is None else env,
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
@@ -275,13 +275,13 @@ def usage_tokens(usage, provider):
 
 
 class CodexConnection:
-    def __init__(self, command, cwd, cancel, seconds=120, *, launcher, restricted=False):
+    def __init__(self, command, cwd, cancel, seconds=120, *, launcher, restricted=False, env=None):
         arguments = [*command, "app-server", "--listen", "stdio://"]
         if restricted:
             arguments += ["-c", "mcp_servers={}", "-c", 'web_search="disabled"']
             for feature in DISABLED_FEATURES:
                 arguments += ["-c", f"features.{feature}=false"]
-        self.pipe = JsonProcess(arguments, cwd, cancel, seconds, launcher=launcher)
+        self.pipe = JsonProcess(arguments, cwd, cancel, seconds, launcher=launcher, env=env)
         self.serial = 0
         self.notices = []
         try:

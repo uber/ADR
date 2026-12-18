@@ -17,3 +17,4 @@ class Operation:
     # The tool name as the agent sent it. `tool` keeps only its first 200 characters, but an MCP tool's
     # name starts with its server's alias, which can be longer than that.
     full_tool: str = ""
+    target_is_remote: bool | None = None

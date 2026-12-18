@@ -8,11 +8,13 @@ from pathlib import Path
 from ..detection.contracts import Operation
 from ..detection.operation import (
     DIRECT_TOOLS,
+    PATCH_INPUT,
     PATH_KEYS,
     SAFE_TOOLS,
     SEARCH_TOOLS,
     SHELL_TOOLS,
     literal_shell_files,
+    patch_targets,
     printable,
     resolve_path,
 )
@@ -61,6 +63,9 @@ def validate_rule(path: str, action: str, kind: str, label: str) -> dict:
 def evaluate(operation: Operation, snapshot: dict) -> Decision:
     harness, tool, arguments, cwd = operation.harness, operation.tool, operation.arguments, operation.cwd
     result = Decision(tool=tool, session_id=operation.session_id)
+    if operation.target_is_remote:
+        result.reason = "Remote target: local file rules do not apply"
+        return result
     rules = list(snapshot.get("rules", [])) if snapshot.get("enabled", True) else []
     # Control files remain protected even when user file rules are paused.
     rules += [
@@ -110,6 +115,14 @@ def evaluate(operation: Operation, snapshot: dict) -> Decision:
     if name in SAFE_TOOLS:
         return result
     paths = []
+    patch_key = PATCH_INPUT.get((harness, name))
+    if patch_key:
+        try:
+            paths = patch_targets(arguments.get(patch_key), cwd,
+                                  confirmed_local=operation.target_is_remote is False)
+        except (ValueError, RuntimeError, OSError):
+            return Decision("deny", "ADR could not validate all patch targets", tool=tool,
+                            session_id=operation.session_id, reason_code="invalid_request")
     for key in PATH_KEYS:
         value = arguments.get(key)
         if value is not None:

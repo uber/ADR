@@ -384,7 +384,11 @@ def check_starter_protection(page, runtime, screenshots):
         page.get_by_role("heading", name="Setup & settings", exact=True).wait_for()
         page.get_by_role("button", name="Connect installed agents", exact=True).click()
         modal = page.locator("dialog[open]")
-        expect(modal.locator('input[name="project"], input[name="credentials"]')).to_have_count(0)
+        # Exercise the explicit broad-access opt-in; first-run QA covers the safer default.
+        modal.get_by_label("Search captured history").check()
+        modal.get_by_label("Use saved credentials").check()
+        modal.get_by_label("All current and future variables").check()
+        modal.get_by_label("Run without asking each time").check()
         # Wait for setup itself, not just the click. A separate feature tab
         # must keep its starter action disabled while installation is pending.
         with page.expect_response(

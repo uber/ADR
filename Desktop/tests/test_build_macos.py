@@ -63,3 +63,38 @@ def test_bundle_requires_every_sensor_and_discovery_module_desktop_imports():
             imported.update(name for name in names if name.split(".")[0] in ("adr_sensor", "adr_discovery"))
     assert imported
     assert imported <= required_python_modules()
+
+
+def test_stage_preview_uses_one_green_push_and_both_checksums(tmp_path):
+    import hashlib
+    import json
+
+    from scripts.prepare_preview import ARCHES, identity, stage
+
+    sha = "b" * 40
+    run = {"id": 777, "head_repository": {"full_name": "uber/ADR"}, "head_branch": "desktop-dev",
+           "path": ".github/workflows/desktop.yml", "event": "push", "status": "completed",
+           "conclusion": "success", "head_sha": sha, "run_number": 42}
+    for key, value in (("event", "pull_request"), ("head_branch", "main"), ("conclusion", "failure")):
+        with pytest.raises(ValueError):
+            identity({**run, key: value})
+    for arch in ARCHES:
+        directory = tmp_path / arch
+        directory.mkdir()
+        name = f"ADR-Desktop-dev-macos-{arch}-{sha}.zip"
+        (directory / name).write_bytes(arch.encode())
+        digest = hashlib.sha256(arch.encode()).hexdigest()
+        (directory / "SHA256SUMS").write_text(f"{digest}  {name}\n")
+    out = tmp_path / "dist"
+    (directory / name).write_bytes(b"changed")
+    with pytest.raises(ValueError, match="checksum"):
+        stage(run, tmp_path, out)
+    assert not out.exists()
+    (directory / name).write_bytes(arch.encode())
+    staged = stage(run, tmp_path, out)
+    assert staged.name == "desktop-preview-42"
+    assert json.loads((staged / "preview.json").read_text())["commit"] == sha
+    for arch in ARCHES:
+        assert (staged / f"ADR-Community-macos-{arch}.zip").read_bytes() == arch.encode()
+    with pytest.raises(FileExistsError):
+        stage(run, tmp_path, out)

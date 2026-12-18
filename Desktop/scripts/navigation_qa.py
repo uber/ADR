@@ -150,6 +150,8 @@ def check_dialog(page):
     path = modal.get_by_label("File or folder", exact=True)
     path.fill("/workspace/synthetic/keep-this-value")
     modal.get_by_label("Name", exact=True).fill("Preserved form")
+    modal.get_by_role("button", name="Preview recent matches").click()
+    expect(modal).to_contain_text("Literal comparison only")
     attempts = []
     pending = []
 

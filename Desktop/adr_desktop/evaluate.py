@@ -7,7 +7,7 @@ from .detection.inline.artifacts import READ_TOOLS, identify_operation
 from .detection.inline.feed.api_v1 import compile_generation
 from .detection.operation import PATH_KEYS
 from .integrations import agents
-from .integrations.events import event_fields, event_operation
+from .integrations.events import codex_scope, event_fields, event_operation
 from .mcp_trust import trusted_tool
 from .protection.contracts import DENIAL_REASONS, Decision
 from .protection.policy import evaluate
@@ -18,7 +18,11 @@ def evaluate_operation(event, harness, snapshot, *, state_dir, allow_adr_trust=T
                        environment=None, artifact_scope="all") -> Decision:
     if artifact_scope not in ("all", "direct_files"):
         raise ValueError("Unsupported artifact evaluation scope")
-    if allow_adr_trust and trusted_tool(event, harness, state_dir):
+    remote, review = codex_scope(event, harness)
+    if remote:
+        # No local path resolution, artifact inspection or MCP config access for a remote target.
+        return Decision("pass", "Remote target: defer to the agent's permissions")
+    if allow_adr_trust and not review and trusted_tool(event, harness, state_dir):
         tool, _, _, session = event_fields(event, harness)
         base = Decision("pass", "ADR MCP permission checked", tool=tool, session_id=session)
     else:

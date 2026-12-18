@@ -209,6 +209,27 @@ def main():
                 )
                 assert literal_read.returncode == 0
                 assert json.loads(literal_read.stdout)["hookSpecificOutput"]["permissionDecision"] == "deny"
+                # Real frozen guardian; no commands or file edits are executed.
+                patch = "*** Begin Patch\n*** Delete File: " + protected["path"] + "\n*** End Patch"
+                for harness, tool, key in (("codex", "apply_patch", "command"),
+                                           ("opencode", "patch", "patchText")):
+                    edit = subprocess.run(
+                        [str(guard), harness, str(state)],
+                        input=json.dumps({"tool_name": tool, "tool_input": {key: patch}, "cwd": project}),
+                        text=True, capture_output=True, timeout=6, check=True,
+                    )
+                    output = json.loads(edit.stdout)
+                    assert output.get("hookSpecificOutput", output)["permissionDecision"] == "deny"
+                    assert "protected file" in edit.stdout
+                synthetic = "ghp_" + "a" * 36
+                filtered = subprocess.run(
+                    [str(guard), "claude", str(state), "post"],
+                    input=json.dumps({"tool_name": "Bash", "tool_input": {}, "cwd": project,
+                                      "tool_response": {"stdout": synthetic}}),
+                    text=True, capture_output=True, timeout=6, check=True,
+                )
+                replaced = json.loads(filtered.stdout)["hookSpecificOutput"]["updatedToolOutput"]
+                assert "vault" in replaced["stdout"] and synthetic not in filtered.stdout
                 assert "strict_execution" not in cached and "opaque_tools" not in cached
                 for tool in ("Bash", "exec_command", "collaborationsend_message"):
                     ordinary = subprocess.run(

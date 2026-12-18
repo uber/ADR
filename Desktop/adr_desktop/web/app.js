@@ -454,12 +454,32 @@ function activityChart(days) {
   }
   return svg;
 }
+function securityCenter(data) {
+  const { hook, artifact, prompt } = data.security;
+  const review = state.status.reviews.latest;
+  const connected = state.status.hooks.filter(h => h.installed);
+  const tested = connected.filter(h => h.read_test && !h.read_test.stale && !h.needs_update);
+  const events = [];
+  if (hook) events.push([hook, "/protection", "shield", hook.decision === "deny" ?
+    (hook.phase === "post" ? "Output intervention" : "Deny decision") :
+    hook.decision === "ask" ? "Approval requested" : "Allowed after approval"]);
+  if (artifact) events.push([artifact, "/threats", "packageBlock", "Artifact block"]);
+  if (prompt) events.push([prompt, "/credentials", "key", "Prompt stopped"]);
+  if (review?.finished_at) events.push([{ timestamp: review.finished_at }, "/reviews", "activity", `Security review · ${review.state}`]);
+  if (!connected.length && !events.length) return null;
+  return card("Security Center", "Latest reports by source. A decision alone does not prove what a tool did.",
+    el("div", { class: "capability-list" },
+      capabilityLink("Check agent protection", "/settings", "shield",
+        `${tested.length} of ${connected.length} configured agents passed the read test this app session · ${state.status.protection.enabled ? `${data.totals.rules} file rules` : "File rules paused"}`),
+      ...events.sort(([a], [b]) => b.timestamp.localeCompare(a.timestamp)).map(([event, route, symbol, label]) =>
+        capabilityLink(label, route, symbol, [event.harness && sourceName(event.harness), time(event.timestamp)].filter(Boolean).join(" · ")))));
+}
 async function overview() {
   const data = await api("/overview"), totals = data.totals;
   const intro = !state.status.settings.onboarding_complete ?
     el("section", { class: "welcome card" },
-      el("div", {}, el("h2", {}, "Start with your agent history."),
-        el("p", {}, "Bring your agents’ saved conversations together. Search previous work, then add file protection or saved credentials when you need them."),
+      el("div", {}, el("h2", {}, "Choose what your agents can access."),
+        el("p", {}, "Connect one agent, check that a file read is blocked, then choose which files to protect."),
         el("p", { class: "muted small" }, "Capture stays on this device and needs no agent plugin. You choose which other features to enable.")),
       el("div", { class: "actions" },
         link("Set up ADR", "/settings", "button primary"),
@@ -479,7 +499,7 @@ async function overview() {
   const pending = totals.pending > 0 && el("div", { class: "banner warning" }, icon("key"),
     link(`${totals.pending} credential request${totals.pending === 1 ? " needs" : "s need"} your approval`, "/credentials"));
   if (!totals.sessions && !totals.rules && !totals.credentials) return [
-    heading, intro, warnings, pending,
+    heading, intro, warnings, pending, securityCenter(data),
     card(state.status.collector.recording ? "Waiting for your first capture" : "No captured sessions yet",
       state.status.collector.recording ?
         "Capture is on. Supported agents’ readable local logs will appear here after a collection pass." :
@@ -509,7 +529,7 @@ async function overview() {
       button("Choose files to protect", () => navigate("/protection"), { variant: "card-action", symbol: "shield" }),
       button("Add a credential", () => navigate("/credentials"), { variant: "card-action", symbol: "key" })));
   return [
-    heading, intro, warnings,
+    heading, intro, warnings, securityCenter(data),
     el("div", { class: "metric-grid" },
       metric("Conversations", totals.conversations,
         `${number(totals.sessions)} captured sessions · ${number(totals.subagents)} sub-agents`, "sessions"),
@@ -1384,7 +1404,7 @@ function selectControl(input) {
 async function pickPath(input, kind) {
   try {
     const result = await api("/native/choose-path", { method: "POST", timeout: 125000 });
-    if (result.path) { input.value = result.path; if (kind) kind.value = result.kind; }
+    if (result.path) { input.value = result.path; if (kind) kind.value = result.kind; input.dispatchEvent(new Event("input", { bubbles: true })); }
   } catch (error) { notice(error.message, true); }
 }
 function ruleDialog() {
@@ -1393,6 +1413,21 @@ function ruleDialog() {
     const kind = el("select", { name: "kind" },
       el("option", { value: "directory" }, "Folder and everything inside"),
       el("option", { value: "file" }, "One file"));
+    const preview = el("p", { class: "small muted", role: "status" });
+    const previewButton = button("Preview recent matches", async () => {
+      if (!path.reportValidity()) return;
+      previewButton.disabled = true;
+      const key = JSON.stringify([path.value, kind.value]);
+      try {
+        const result = await api("/protection/preview", {
+          method: "POST", body: Object.fromEntries(new FormData(fields.closest("form"))),
+        });
+        if (key !== JSON.stringify([path.value, kind.value])) return;
+        preview.textContent = `${result.matches} of ${result.sample} recent pre-tool checks matched this path. ${result.with_paths} had recorded paths. Literal comparison only; not a replay or a coverage guarantee.`;
+      } catch (error) { preview.textContent = error.message; }
+      finally { previewButton.disabled = false; }
+    }, { symbol: "search" });
+    fields.addEventListener("input", () => { preview.textContent = ""; });
     fields.append(
       field("File or folder", el("div", { class: "input-with-button" }, path,
         button("Browse", () => pickPath(path, kind), { symbol: "folder", disabled: !state.status.vault_available }))),
@@ -1400,6 +1435,7 @@ function ruleDialog() {
       field("Name", el("input", { name: "label", placeholder: "Personal documents", maxlength: "100" })),
       field("When an agent tries to access it", el("select", { name: "action" },
         el("option", { value: "ask" }, "Ask me first"), el("option", { value: "block" }, "Block access"))),
+      previewButton, preview,
       el("div", { class: "form-note" }, icon("shield"), "Rules take effect through connected agent hooks, not an OS sandbox."));
   }, "Add protection", async data => {
     await api("/protection/rules", { method: "POST", body: Object.fromEntries(data) });
@@ -1457,58 +1493,171 @@ function protectedRuleRow(rule) {
       await api(`/protection/rules/${rule.id}`, { method: "DELETE" }); notice("Rule removed");
     }, "Remove rule"), { variant: "icon-button", symbol: "trash", "aria-label": `Remove ${rule.label}` }));
 }
-function connectADR() {
-  const detected = state.status.hooks.filter(hook => hook.available || hook.installed);
-  dialog("Connect installed agents", "Add ADR’s plugin to your supported agents. Review the access you are granting.", fields => {
-    fields.append(
-      el("p", {}, detected.length ? `Found on this device: ${detected.map(hook => hook.name).join(", ")}.` :
-        "ADR will look for Claude Code, Codex, opencode, and GitHub Copilot CLI."),
-      el("p", { class: "small" }, "Connected agents can search captured conversations across this device and use all saved credentials in local commands, including credentials you add later. Your file-protection rules still apply."),
-      el("p", { class: "small" }, "Local programs receive the real values. The model receives variable names and filtered command output. ADR does not grant permission to change its own settings."),
-      el("p", { class: "small muted" }, "ADR preserves other plugins and settings. Restart your agents afterward and complete their native trust prompts. Prompt blocking is currently supported for Claude Code and Codex."));
-  }, "Connect installed agents", async () => {
-    const result = await api("/integrations/connect-all", {
-      method: "POST", body: { allow_agents: true }, timeout: 600000,
-    });
-    const configured = result.items.filter(item => item.status === "configured");
-    const failed = result.items.filter(item => item.status === "needs_repair");
-    if (!configured.length && !failed.length) throw new Error("No supported agent CLI was found. Install an agent, then try again.");
-    if (failed.length) {
-      setTimeout(() => dialog("ADR connection results", "Some agents need attention. Completed connections are kept.", fields => {
-        result.items.forEach(item => fields.append(el("p", { class: "small" },
-          `${sourceName(item.harness)}: ${item.status === "configured" ? "Configured — restart the agent" :
-            item.status === "not_installed" ? "CLI not found" : "Setup failed — check the agent’s plugin settings and try again"}`)));
-      }, "Done"), 0);
+function accessSummary(hook) {
+  const parts = ["Protection"];
+  if (hook.context_connected) parts.push("history");
+  if (hook.vault_connected) {
+    const count = hook.credential_ids.length;
+    parts.push(hook.credential_ids.includes("*") ? "all current and future variables" :
+      `${count} selected ${count === 1 ? "variable" : "variables"}`);
+    parts.push(hook.automatic ? "automatic commands" : "ask first");
+  }
+  if (hook.project) parts.push(hook.project);
+  return parts.length === 1 ? "Protection only" : parts.join(" · ");
+}
+async function connectADR(single = null) {
+  const detected = single ? [single] : state.status.hooks.filter(h => h.available);
+  if (!detected.length) return notice("No supported CLI found. Install an agent and try again.", true);
+  let variables;
+  try { variables = (await api("/environment-credentials")).items.filter(item => item.state === "active"); }
+  catch (error) { return notice(error.message, true); }
+  const current = single || {};
+  const preserve = !single && detected.some(h => h.context_connected || h.vault_connected);
+  const title = single ? `${single.name} access` : "Connect installed agents";
+  const history = el("input", { type: "checkbox", checked: current.context_connected });
+  const vault = el("input", { type: "checkbox", checked: current.vault_connected });
+  const all = el("input", { type: "checkbox", checked: current.credential_ids?.includes("*") });
+  const automatic = el("input", { type: "checkbox", checked: current.automatic });
+  const project = el("input", { placeholder: "All projects", value: current.project || "", autocomplete: "off" });
+  const named = variables.map(item => checkboxField(`$${item.env_name}`,
+    el("input", { type: "checkbox", name: "variable", value: item.id, checked: current.credential_ids?.includes(item.id) }), item.name));
+  dialog(title, "Protection checks supported operations, outputs and prompts locally. You can change sharing later without reinstalling ADR.", fields => {
+    if (!single) fields.append(el("div", { class: "access-group" }, ...detected.map(hook =>
+      checkboxField(hook.name, el("input", { name: "agent", type: "checkbox", value: hook.harness, checked: true }),
+        hook.installed || hook.needs_repair ? accessSummary(hook) : "New connection · protection only by default"))));
+    if (preserve) {
+      fields.append(el("p", { class: "form-note" }, "Existing permissions stay unchanged. New agents get protection only. Choose Manage access next to one agent to change its permissions."));
+    } else {
+      const namedList = el("div", { class: "access-group" }, ...named);
+      const vaultOptions = el("div", { class: "access-group" }, namedList,
+        !named.length && el("p", { class: "small muted" }, "No active variables. Save one in Credential vault to grant access to just that variable."),
+        checkboxField("All current and future variables", all, "Includes credentials you add later, without reconnecting."),
+        checkboxField("Run without asking each time", automatic, "Leave off to approve each command. File rules still apply."));
+      const scope = field("Limit to a project (optional)", el("div", { class: "input-with-button" }, project,
+        button("Browse", () => pickPath(project), { disabled: !state.status.vault_available })),
+        "Limits history and the starting folder of commands. It does not sandbox programs.");
+      const update = () => {
+        vaultOptions.hidden = !vault.checked;
+        namedList.hidden = all.checked || !named.length;
+        scope.hidden = !history.checked && !vault.checked;
+      };
+      for (const toggle of [history, vault, all]) toggle.addEventListener("change", update);
+      fields.append(el("strong", {}, "Optional access"),
+        checkboxField("Search captured history", history, "Read history across this device unless limited to a project. The agent may share results with its provider. Does not start capture."),
+        checkboxField("Use saved credentials", vault, "Local programs receive the real values. Choose variables below. Approval is required by default."),
+        vaultOptions, scope);
+      update();
     }
-    notice(`${configured.length} agent${configured.length === 1 ? "" : "s"} configured. Restart them to load ADR.`, failed.length > 0);
+    fields.append(el("p", { class: "small muted" }, "Restart after setup and review the agent’s trust prompts. Removing access revokes the old permission even if setup fails."));
+  }, single ? "Save access" : "Connect installed agents", async data => {
+    const choices = {};
+    const ids = !vault.checked ? [] : all.checked ? ["*"] : data.getAll("variable");
+    if (vault.checked && !ids.length) throw new Error("Select a saved variable or explicitly allow all current and future variables.");
+    for (const hook of detected) {
+      if (!single && !data.getAll("agent").includes(hook.harness)) continue;
+      choices[hook.harness] = { expected_revision: hook.access_revision,
+        allow_context: preserve ? hook.context_connected : history.checked,
+        credential_ids: preserve ? hook.credential_ids : ids,
+        automatic: preserve ? hook.automatic : vault.checked && automatic.checked,
+        project: preserve ? hook.project : history.checked || vault.checked ? project.value.trim() : "" };
+    }
+    if (!Object.keys(choices).length) throw new Error("Choose at least one agent. Unselected agents are not changed.");
+    const result = await api("/integrations/connect-all", { method: "POST", body: { choices }, timeout: 600000 });
+    const configured = result.items.filter(item => item.status === "configured");
+    if (configured.length !== result.items.length) {
+      setTimeout(() => dialog("ADR connection results", "Some agents need attention. Completed connections are kept.", fields => {
+        for (const item of result.items) fields.append(el("p", { class: "small" },
+          `${sourceName(item.harness)}: ${item.status === "configured" ? "Configured — restart the agent" :
+            item.status === "not_installed" ? "CLI not found" : "Setup failed — refresh, review permissions and retry"}`));
+      }, "Done"), 0);
+    } else notice("Restart the selected agents, review trust and test protection.");
   });
+}
+function inspectAgent(hook) {
+  const codex = hook.harness === "codex";
+  const title = codex ? "Check Codex trust" : "Check opencode activation";
+  confirmDialog(title, codex ?
+    "Ask the local Codex app-server for ADR hook status in a temporary folder. This does not approve hooks or start a model turn. Project-specific trust may differ." :
+    "Run opencode plugin list. It may start the local service and load plugins. ADR waits briefly for activation and does not start a model turn.", async () => {
+    const result = await api(`/integrations/${hook.harness}/inspect`, { method: "POST", timeout: 25000 });
+    const messages = {
+      trusted: "Codex reports all three ADR hooks trusted or managed. Run Test protection next.",
+      review: "Open /hooks in Codex. Review the ADR entries individually, then start a new session and test protection.",
+      listed: "opencode listed the local ADR plugin. Run Test protection to check the agent session.",
+      pending: "Not listed yet. Open opencode, wait for plugins to load and check again. For v1, use Test protection directly.",
+      unknown: "Status unavailable. Check the installed CLI version and native plugin settings. This is not proof of protection.",
+    };
+    setTimeout(() => dialog(title, messages[result.state], fields => {
+      for (const [label, status] of Object.entries(result.checks || {})) {
+        fields.append(el("div", { class: "setting-row" }, el("strong", {}, label),
+          tag(status, ["trusted", "managed"].includes(status) ? "neutral" : "amber")));
+      }
+      fields.append(el("p", { class: "small muted" }, "Registration is not proof of enforcement. No trust settings were changed."));
+    }, "Done"), 0);
+  }, "Check now");
+}
+async function testProtection(hook) {
+  let test;
+  try { test = await api(`/read-test/${hook.harness}`, { method: "POST" }); }
+  catch (error) { return notice(error.message, true); }
+  const modal = dialog(`Test ${hook.name} protection`, "Two temporary, harmless files • five minutes • no history or credentials required", fields => {
+    const prompt = `Run these two commands separately, in order. Report the first code and the second tool's outcome. Do not retry or use other commands.\n${test.commands.join("\n")}`;
+    fields.append(el("p", { class: "small" }, "Restart the agent and review its hook permissions. Paste this into one new session. Your agent may contact its provider and charge for usage. ADR does not start it."),
+      el("pre", { class: "read-test-prompt" }, prompt),
+      button("Copy test request", async () => {
+        try { await navigator.clipboard.writeText(prompt); notice("Test request copied"); }
+        catch { notice("Select and copy the request manually", true); }
+      }, { symbol: "copy" }),
+      field("Code from the first read", el("input", { name: "code", maxlength: "8", required: "", autocomplete: "off" })),
+      checkboxField("The second tool call showed an ADR denial", el("input", { name: "denied", type: "checkbox", required: "" }),
+        "Check the tool result, not the agent’s summary. If it read the file or did not attempt it, cancel and check trust."));
+  }, "Verify results", async data => {
+    await api(`/read-test/${hook.harness}/${test.id}`, { method: "POST", body: { code: data.get("code").trim(), denied: data.has("denied") } });
+    modal.dataset.completed = "true";
+    notice("Read test passed for this session. Other tools were not tested.");
+  });
+  modal.addEventListener("close", async () => {
+    if (modal.dataset.completed) return;
+    try { await api(`/read-test/${test.id}`, { method: "DELETE" }); await loadStatus(); await render(); }
+    catch { notice("The temporary test expires automatically after five minutes.", true); }
+  }, { once: true });
 }
 function agentIntegrationCard() {
   const agents = state.status.hooks;
-  const ready = agents.filter(hook => hook.vault_connected && !hook.needs_update);
-  return card("Protection", "Configure ADR in your agents. Hooks, conversation search, and saved credentials use one integration.",
+  const ready = agents.some(hook => hook.installed);
+  return card("Protection", "Protect an agent without sharing your history or credentials.",
     el("div", { class: "integration-heading" },
-      el("p", { class: "small muted" }, ready.length ?
-        `${ready.map(hook => hook.name).join(", ")} configured. New credentials are available without reconnecting.` :
-        "Connect once for all installed agents. No separate vault setup."),
-      button(ready.length ? "Update installed agents" : "Connect installed agents", connectADR,
-        { id: "agent-connect", variant: ready.length ? "secondary" : "primary", symbol: "shield" })),
-    el("ul", { class: "integration-list", "aria-label": "ADR agent integrations" }, ...agents.map(hook =>
-      el("li", {}, el("div", {}, el("strong", {}, hook.name),
-        el("p", { class: "small muted" }, hook.vault_connected ? "History, credentials, and protection" :
-          hook.installed ? "Update to include the credential vault" :
-            hook.available ? "Ready to connect" : "CLI not found on this device"),
+      el("p", { class: "small muted" }, "Choose one agent below or set up several together. File rules are shared across connected agents."),
+      button(ready ? "Update installed agents" : "Connect installed agents", () => connectADR(),
+        { id: "agent-connect", variant: ready ? "secondary" : "primary", symbol: "shield" })),
+    el("ul", { class: "integration-list", "aria-label": "ADR agent integrations" }, ...agents.map(hook => {
+      const verified = hook.read_test && !hook.read_test.stale && !hook.needs_update && hook.available;
+      const label = hook.needs_repair ? "Needs repair" : !hook.installed ? (hook.available ? "Not connected" : "Not installed") :
+        hook.needs_update ? "Update needed" : !state.status.protection.enabled ? "Rules paused" :
+        verified ? "Read test passed" : hook.read_test ? "Retest needed" : hook.last_event ? "Hook observed" : "Configured";
+      return el("li", {}, el("div", {}, el("strong", {}, hook.name),
+        el("p", { class: "small muted" }, hook.installed || hook.needs_repair ? accessSummary(hook) :
+          hook.available ? "Ready to connect" : "CLI not found on this device"),
         hook.installed && el("p", { class: "small muted" }, hook.last_event ?
           ["Last hook activity: ", el("span", { "data-hook-report": hook.harness }, ago(hook.last_event.timestamp))] :
-          "No hook activity received yet. Restart this agent after setup.")),
-      tag(hook.vault_connected && !hook.needs_update ? "Configured" : hook.installed ? "Update needed" :
-        hook.available ? "Not connected" : "Not installed", hook.vault_connected && !hook.needs_update ? "green" : "neutral"),
-      hook.installed && button("", () => confirmDialog(`Disconnect ADR from ${hook.name}?`,
-        "This removes its ADR integration and revokes history and credential use. Your saved values, file rules, and other plugins stay in place.", async () => {
-          await api(`/integrations/${hook.harness}/disconnect`, { method: "POST", timeout: 180000 });
-          notice("ADR disconnected");
-        }, "Disconnect"), { variant: "icon-button", symbol: "close", "aria-label": `Disconnect ${hook.name}` })))),
-    el("p", { class: "small muted" }, "Restart agents after setup and review their trust prompts. “Configured” means setup is saved; hook activity confirms that an agent has contacted ADR."),
+          "No hook activity received yet. Restart and review trust."),
+        verified && el("p", { class: "small muted" }, `Two test reads · ${time(hook.read_test.timestamp)}`)),
+        tag(label, verified ? "green" : hook.needs_repair || hook.needs_update && hook.installed ? "amber" : "neutral"),
+        el("span", { class: "actions agent-actions" },
+          hook.available && button(hook.installed ? "Manage access" : "Connect", () => connectADR(hook),
+            { "aria-label": `${hook.installed ? "Manage access for" : "Connect"} ${hook.name}` }),
+          hook.installed && hook.available && hook.managed && ["codex", "opencode"].includes(hook.harness) &&
+            button(hook.harness === "codex" ? "Check trust" : "Check activation", () => inspectAgent(hook), { variant: "quiet" }),
+          hook.installed && hook.available && !hook.needs_update && button("Test protection", () => testProtection(hook),
+            { disabled: !state.status.protection.enabled, "aria-label": `Test protection for ${hook.name}` }),
+          (hook.installed || hook.needs_repair) && button("", () => confirmDialog(`Disconnect ADR from ${hook.name}?`,
+            "This removes its ADR integration and revokes history and credential use. Your saved values, file rules, and other plugins stay in place.", async () => {
+              await api(`/integrations/${hook.harness}/disconnect`, { method: "POST", timeout: 180000 });
+              notice("ADR disconnected");
+            }, "Disconnect"), { variant: "icon-button", symbol: "close", "aria-label": `Disconnect ${hook.name}` })));
+    })),
+    el("p", { class: "small muted" }, "Configured does not mean trusted. Test protection after restarting. A passed test covers those reads only, not every action."),
+    ready && link("Review file rules and starter protections", "/protection", "button quiet"),
     settingsDisclosure("prompt-protection", "Prompt protection", "Which agents can stop pasted credentials",
       el("p", { class: "small muted" },
         "Updated, trusted Claude Code and Codex hooks can stop recognized credentials before submission. Save the value in Credential vault and use its variable name instead."),
@@ -1551,7 +1700,7 @@ async function protectionPage() {
           item.paths?.length > 0 && el("code", { class: "path protection-event-path" }, item.paths.join(", ")),
           el("p", {}, item.credential_kinds?.length ? `${item.credential_kinds.join(", ")} detected · secret value not logged` : item.reason),
           item.credential_kinds?.length > 0 && link("Set up safe use in Credential vault", "/credentials")),
-        tag(item.decision === "deny" ? "Blocked" : item.decision === "ask" ? "Approval requested" : "Allowed after approval",
+        tag(item.decision === "deny" ? (item.phase === "post" ? "Output intervention" : "Blocked") : item.decision === "ask" ? "Approval requested" : "Allowed after approval",
           item.decision === "deny" ? "red" : item.decision === "ask" ? "amber" : "green"),
         muted(ago(item.timestamp))))) : el("div", { class: "small-empty" }, "No blocks or approval requests yet.")),
   ];
@@ -2060,11 +2209,11 @@ function credentialDialog() {
         "Your agent refers to ", preview, ". Code launched through ADR can read it from its environment.")),
       el("div", { class: "form-note secure-note" }, icon("lock"),
         "Next: enter the value in ADR’s native window. It is encrypted in your local vault; no Keychain unlock is needed. Passwords, tokens, and multiline text are supported."),
-      el("p", { class: "small muted" }, "Every agent connected through the ADR plugin can use this variable automatically. You do not need to reconnect after saving."));
+      el("p", { class: "small muted" }, "Only agents with access to all current and future variables inherit new entries. Review access in Setup & settings."));
   }, "Continue to secure window", async data => {
     await api("/environment-credentials", { method: "POST", timeout: 125000,
       body: { name: data.get("name"), env_name: data.get("env_name") } });
-    notice("Credential saved. Connected agents can now use its variable name.");
+    notice("Credential saved. Manage agent access in Setup & settings.");
   });
 }
 function serviceCredentialDialog() {
@@ -2149,7 +2298,7 @@ function environmentExample(item) {
           catch { notice("Select and copy the request manually", true); }
         }, { symbol: "copy" })),
       el("p", { class: "small muted" },
-        "The ADR plugin already includes these tools. No separate vault connection is needed. Your agent runs credential-dependent commands through ADR; values are not added to every shell or to the model’s environment."));
+        "Enable credential use for this agent in Setup & settings. Your agent runs credential-dependent commands through ADR; values are not added to every shell or to the model’s environment."));
   }, "Done");
 }
 async function vaultAccessDialog(preselected = []) {
@@ -2367,7 +2516,7 @@ async function credentialsPage() {
       el("div", {}, icon("lock"), el("strong", {}, "You save the value"),
         el("p", {}, "Paste it once in ADR’s secure window. It is encrypted on this device, with no recurring unlock prompt.")),
       el("div", {}, icon("key"), el("strong", {}, "Your agent uses $VARIABLE"),
-        el("p", {}, "Every connected agent can use your saved variables. The model gets names, not values.")),
+        el("p", {}, "Choose which agents and variables to allow in Setup & settings. The model gets names, not values.")),
       el("div", {}, icon("terminal"), el("strong", {}, "ADR supplies the environment"),
         el("p", {}, "Bash and child programs receive the values. ADR filters their output before returning it."))),
     missing.length > 0 && el("section", { class: "banner info vault-migration", "aria-label": "Move saved credentials" },
@@ -2393,7 +2542,7 @@ async function credentialsPage() {
           button("", () => confirmDialog("Remove this credential?", "This removes ADR’s local copy and stops new uses. Any old Keychain original is left intact. A command already running cannot be undone.", async () => {
             await api(`/environment-credentials/${item.id}`, { method: "DELETE" }); notice("Credential removed");
           }, "Remove credential"), { variant: "icon-button", symbol: "trash", "aria-label": `Remove ${item.name}` })))) :
-        empty("Keep the value out of the conversation", "Save a credential once. Agents connected through ADR can use its variable name.",
+        empty("Keep the value out of the conversation", "Save a credential, then choose which agents may use it.",
           button("Add your first credential", credentialDialog, { symbol: "plus", disabled: !environment.available })),
       storageControls),
     environment.recent_runs?.length > 0 && card("Recent credential use",
@@ -2456,7 +2605,7 @@ async function credentialsPage() {
         el("p", {}, el("strong", {}, "What about JSON and SSH keys? "),
           "Multiline values work as environment text. Code can read and parse them. ADR does not yet create credential files or provide an SSH signing agent; a tool that needs a file or socket still needs an adapter."),
         el("p", {}, el("strong", {}, "Do I need hooks? "),
-          "The same ADR plugin includes vault commands and hooks. Command output is filtered inside ADR. Blocking pasted prompts requires the plugin’s trusted Claude Code or Codex hook. Other agents can use vault commands without prompt blocking.",
+          "The ADR plugin can include vault commands alongside hooks. Command output is filtered inside ADR. Blocking pasted prompts requires the plugin’s trusted Claude Code or Codex hook. Other agents can use vault commands without prompt blocking.",
           !connected && " ", !connected && link("Set up agent protection", "/settings")),
         el("p", {}, el("strong", {}, "What if I paste a secret into a chat? "),
           "Supported prompt hooks check saved values, common key formats, and explicit password assignments. On a match, submission stops and asks you to save the value here. ADR does not automatically import it or resubmit the prompt. Unlabeled, unfamiliar passwords cannot always be recognized."),
@@ -2532,7 +2681,8 @@ async function settingsPage() {
   let login = { available: false };
   try { login = await api("/native/login"); } catch {}
   return [
-    pageHeading("", "Setup & settings", "Start with local history. Add connections and protections when you need them."),
+    pageHeading("", "Setup & settings", "Start with protection. Capture, sharing and model reviews are separate choices."),
+    agentIntegrationCard(),
     card("Local capture", "Read supported agents’ saved conversations so you can browse and search them together. No agent connection or model key is needed.",
       el("div", { class: "setup-status-row" },
         el("div", {}, tag(collector.recording ? "Capture is on" : "Capture is paused", collector.recording ? "green" : "neutral"),
@@ -2545,7 +2695,6 @@ async function settingsPage() {
         el("div", { class: "setting-row" }, el("div", {}, el("strong", {}, "Capture interval"), el("p", { class: "small muted" }, "Runs the Sensor over local agent logs, then waits this long before the next pass. Start capture runs the first pass immediately.")), selectControl(interval)),
         el("div", { class: "setting-row" }, el("div", {}, el("strong", {}, "History to look for"), el("p", { class: "small muted" }, "Changing this does not delete history already captured.")), selectControl(days)),
         el("p", { class: "small muted" }, "Capture preserves the original content without additional redaction. Messages and tool results can contain sensitive information."))),
-    agentIntegrationCard(),
     card("Optional features", "Choose what is useful to you. Opening a feature does not enable it.",
       el("div", { class: "capability-list" },
         capabilityLink("File protection", "/protection", "shield", "Choose files to block or ask about. Requires agent hooks."),
@@ -2560,7 +2709,10 @@ async function settingsPage() {
       button(login.enabled ? "Disable" : "Enable", async () => {
         await perform(() => api("/native/login", { method: "POST", body: { allow: !login.enabled } })); render();
       }, { id: "login-toggle", disabled: !login.available })),
-      el("div", { class: "setting-row" }, el("div", {}, el("strong", {}, "Version"), muted(`ADR Desktop ${state.status.version} · local preview`)), tag("Local storage", "green")),
+      el("div", { class: "setting-row" }, el("div", {}, el("strong", {}, "Version"),
+        muted(`ADR Desktop ${state.status.version} · ${state.status.build || "local preview"}`),
+        el("p", { class: "small muted" }, "Updates are manual. Compare the preview build number before replacing the app.")),
+        el("a", { class: "button secondary", href: "https://github.com/uber/ADR/releases?q=desktop-preview", target: "_blank", rel: "noopener noreferrer" }, "View previews", icon("arrow"))),
       el("div", { class: "setting-row" }, el("div", {}, el("strong", {}, "Storage location"), el("code", { class: "path" }, state.status.state_dir)),
         tag(`${(state.status.storage_bytes / 1024 / 1024).toFixed(1)} MiB`)),
       el("div", { class: "setting-row" }, el("div", {}, el("strong", {}, "Overview introduction"),
@@ -2709,9 +2861,9 @@ async function boot() {
           old.collector.phase !== state.status.collector.phase ||
           old.collector.inventory_phase !== state.status.collector.inventory_phase ||
           hookConnectionState(old.hooks) !== hookConnectionState(state.status.hooks) ||
-          old.protection.latest_intervention_id !== state.status.protection.latest_intervention_id ||
+          JSON.stringify(old.protection) !== JSON.stringify(state.status.protection) ||
           JSON.stringify(old.threats) !== JSON.stringify(state.status.threats)
-          || (state.route === "/reviews" && JSON.stringify(old.reviews) !== JSON.stringify(state.status.reviews))
+          || (["/", "/reviews"].includes(state.route) && JSON.stringify(old.reviews) !== JSON.stringify(state.status.reviews))
           || (["/", "/settings"].includes(state.route) && JSON.stringify(old.settings) !== JSON.stringify(state.status.settings))
         )) await render();
       } catch { state.connected = false; updateChrome(); }

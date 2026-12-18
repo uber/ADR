@@ -86,6 +86,61 @@ def project_path(value: str) -> str:
     return str(resolve_path(value, str(Path.home())))
 
 
+PATCH_INPUT = {
+    ("codex", "apply_patch"): "command",
+    ("opencode", "patch"): "patchText",
+    ("opencode", "apply_patch"): "patchText",
+}
+
+
+def patch_targets(text: str, cwd: str, *, confirmed_local=False) -> list[Path]:
+    """Extract declared targets, not diff content. Never apply or execute a patch.
+
+    Support the native Begin/End Patch envelope only. Fail as a unit on an
+    unrecognized header, ambiguous path or missing target; never check a prefix.
+    Hunk syntax and applicability remain the host's responsibility.
+    """
+    if (not isinstance(text, str) or len(text.encode()) > 1024 * 1024 or "\0" in text
+            or text.count("\n") > 20000 or not Path(cwd).is_absolute()):
+        raise ValueError("Invalid patch")
+    lines = text.strip().replace("\r\n", "\n").split("\n")
+    if (len(lines) < 3 or lines[0].strip() != "*** Begin Patch"
+            or lines[-1].strip() != "*** End Patch"):
+        raise ValueError("Missing patch boundaries")
+    names = []
+    section = None
+    can_move = False
+    for index, line in enumerate(lines[1:-1]):
+        header = line.rstrip()
+        if not header:
+            continue
+        if header.startswith("*** Environment ID:"):
+            if index or not confirmed_local or not header.partition(":")[2].strip():
+                raise ValueError("Unconfirmed patch environment")
+            continue
+        if header == "*** End of File" and section == "Update File":
+            continue
+        if header.startswith("*** "):
+            action, sep, name = header[4:].partition(": ")
+            if action == "Move to" and can_move:
+                can_move = False
+            elif action in ("Add File", "Update File", "Delete File"):
+                section, can_move = action, action == "Update File"
+            else:
+                raise ValueError("Unsupported patch header")
+            if (not sep or not name or name != name.strip() or len(name) > 8192 or len(names) >= 64
+                    or name.startswith(("~", "file:")) or "://" in name or "\r" in name):
+                raise ValueError("Invalid patch target")
+            names.append(name)
+        elif section == "Update File" and line.startswith(("@@", " ", "+", "-")):
+            can_move = False
+        elif section != "Add File" or not line.startswith("+"):
+            raise ValueError("Unrecognized patch content")
+    if not names:
+        raise ValueError("Empty patch")
+    return [resolve_path(name, cwd) for name in dict.fromkeys(names)]
+
+
 def literal_shell_files(arguments: dict, cwd: str) -> list[Path]:
     """Recognize a small set of literal reads, without executing or expanding shell.
 

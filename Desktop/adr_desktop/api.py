@@ -24,8 +24,10 @@ from .detection.inline.credentials import KINDS, detect_credentials
 from .detection.inline.feed.api_v1 import MAX_FEED_BYTES
 from .detection.review.contracts import ReviewError
 from .evaluate import evaluate_operation
+from .hook_health import inspect_hooks
 from .integrations.agents import HARNESS_LABELS
-from .integrations.events import event_fields
+from .integrations.events import codex_scope, event_fields
+from .protection.policy import validate_rule
 from .security_reviews import receive_claude_usage
 from .storage.files import MAX_JSON_BYTES, canonical
 from .threat_protection import ThreatStateConflict
@@ -220,18 +222,49 @@ class CredentialUseSession(Input):
     session_id: str = Field(min_length=1, max_length=512, pattern=r"^[A-Za-z0-9][A-Za-z0-9_.:-]*$")
 
 
+Harness = Literal["claude", "codex", "opencode", "copilot"]
+
+
+class ReadTestResult(Input):
+    code: str = Field(max_length=8)
+    denied: bool = Field(strict=True)
+
+
 class IntegrationConsent(Input):
-    allow_context: bool = False
-    allow_credentials: bool = False
+    allow_context: bool = Field(False, strict=True)
+    allow_credentials: bool = Field(False, strict=True)
+    protection_only: bool = Field(False, strict=True)
+
+
+class AgentAccess(Input):
+    expected_revision: str = Field(max_length=64)
+    allow_context: bool = Field(False, strict=True)
+    credential_ids: list[str] = Field(default_factory=list, max_length=64)
+    automatic: bool = Field(False, strict=True)
+    project: str = Field(default="", max_length=8192)
+
+    @field_validator("credential_ids")
+    @classmethod
+    def validate_selection(cls, ids):
+        if ids != ["*"] and any(not re.fullmatch(r"[a-f0-9]{32}", value) for value in ids):
+            raise ValueError("Choose individual credentials or explicitly select all")
+        return ids
+
+    def options(self):
+        return {
+            **self.model_dump(), "allow_credentials": bool(self.credential_ids),
+            "protection_only": not (self.allow_context or self.credential_ids),
+        }
 
 
 class AllIntegrationsConsent(Input):
-    allow_agents: bool = False
+    allow_agents: bool = Field(False, strict=True)
+    choices: dict[Harness, AgentAccess] = Field(default_factory=dict)
 
 
 class IntegrationEnrollment(IntegrationConsent):
     harness: Literal["claude", "codex", "opencode", "copilot", "all"]
-    allow_agents: bool = False
+    allow_agents: bool = Field(False, strict=True)
 
 
 def create_app(runtime) -> FastAPI:
@@ -443,6 +476,19 @@ def create_app(runtime) -> FastAPI:
     def overview():
         result = runtime.store.overview()
         result["totals"]["rules"] = len(runtime.policy["rules"])
+        # One headline per source. Do not copy paths, prompt contents or review evidence.
+        result["security"] = {
+            "hook": runtime.store.one(
+                "SELECT timestamp,harness,phase,decision FROM hook_events "
+                "WHERE decision IN ('deny','ask') OR approval_requested=1 ORDER BY id DESC LIMIT 1"
+            ),
+            "artifact": runtime.store.one(
+                "SELECT timestamp,harness FROM artifact_blocks ORDER BY id DESC LIMIT 1"
+            ),
+            "prompt": runtime.store.one(
+                "SELECT created_at AS timestamp,harness FROM prompt_blocks ORDER BY id DESC LIMIT 1"
+            ),
+        }
         return result
 
     @app.get("/api/sessions", dependencies=[Depends(require_owner)])
@@ -607,6 +653,25 @@ def create_app(runtime) -> FastAPI:
     def add_starter_protection(_body: Input):
         return runtime.add_starter_protection()
 
+    @app.post("/api/protection/preview", dependencies=[Depends(require_owner)])
+    def preview_rule(body: Rule):
+        # Literal recorded-path comparison only. Never access an event-supplied path,
+        # replay a tool, or weaken an existing rule while previewing a proposal.
+        proposal = validate_rule(**body.model_dump())
+        target = Path(proposal["path"]).resolve()
+        rows = runtime.store.rows(
+            "SELECT paths FROM hook_events WHERE phase='pre' ORDER BY id DESC LIMIT 100"
+        )
+        matched = observed = 0
+        for row in rows:
+            paths = json.loads(row["paths"])
+            if paths:
+                observed += 1
+                if any(Path(p) == target or (body.kind == "directory" and target in Path(p).parents)
+                       for p in paths):
+                    matched += 1
+        return {"sample": len(rows), "with_paths": observed, "matches": matched}
+
     @app.post("/api/protection/rules", dependencies=[Depends(require_owner)])
     def add_rule(body: Rule):
         return runtime.change_policy(add=body.model_dump())
@@ -634,12 +699,13 @@ def create_app(runtime) -> FastAPI:
         harness: Literal["claude", "codex", "opencode", "copilot"],
         body: IntegrationConsent,
     ):
+        if body.allow_credentials and not body.allow_context:
+            raise ValueError("Use the scoped setup for independent credential access")
         return await run_in_threadpool(
             agent_plugins.connect,
             runtime,
             harness,
-            allow_context=body.allow_context,
-            allow_credentials=body.allow_credentials,
+            **body.model_dump(),
             driver=getattr(runtime, "integration_driver", None),
         )
 
@@ -647,8 +713,29 @@ def create_app(runtime) -> FastAPI:
     async def connect_all_integrations(body: AllIntegrationsConsent):
         return await run_in_threadpool(
             agent_plugins.connect_all, runtime, allow_agents=body.allow_agents,
+            choices={key: access.options() for key, access in body.choices.items()},
             driver=getattr(runtime, "integration_driver", None),
         )
+
+    @app.post("/api/integrations/{harness}/inspect", dependencies=[Depends(require_owner)])
+    async def check_hooks(harness: Literal["codex", "opencode"]):
+        result = await run_in_threadpool(inspect_hooks, runtime, harness)
+        if result["state"] == "review":
+            runtime.read_test.invalidate(harness)
+        return result
+
+    @app.post("/api/read-test/{harness}", dependencies=[Depends(require_owner)])
+    def start_read_test(harness: Harness):
+        return runtime.read_test.start(harness)
+
+    @app.post("/api/read-test/{harness}/{identifier}", dependencies=[Depends(require_owner)])
+    def complete_read_test(harness: Harness, identifier: str, body: ReadTestResult):
+        return runtime.read_test.finish(harness, identifier, body.code, body.denied)
+
+    @app.delete("/api/read-test/{identifier}", dependencies=[Depends(require_owner)])
+    def cancel_read_test(identifier: str):
+        runtime.read_test.cancel(identifier)
+        return {"ok": True}
 
     @app.post("/api/integrations/{harness}/disconnect", dependencies=[Depends(require_owner)])
     async def disconnect_integration(harness: Literal["claude", "codex", "opencode", "copilot"]):
@@ -665,8 +752,16 @@ def create_app(runtime) -> FastAPI:
         # authorize themselves, return a bearer token, or choose arbitrary paths.
         if request.headers.get("origin") or request.headers.get("sec-fetch-site"):
             raise HTTPException(403, "Use the authenticated app for browser setup")
-        if not body.allow_context and not (body.harness == "all" and body.allow_agents):
-            raise HTTPException(400, "Explicit device-context consent is required")
+        if body.harness == "all":
+            valid = body.allow_agents and not (
+                body.protection_only or body.allow_context or body.allow_credentials
+            )
+        else:
+            valid = not body.allow_agents and body.allow_context != body.protection_only and (
+                not body.allow_credentials or body.allow_context
+            )
+        if not valid:
+            raise HTTPException(400, "Choose protection only or explicitly approve agent access")
         if not runtime.native.connected:
             raise HTTPException(409, "Headless setup requires the private owner capability")
         if not runtime.enrollment_lock.acquire(blocking=False):
@@ -687,6 +782,7 @@ def create_app(runtime) -> FastAPI:
                         "installed agents" if body.harness == "all" else HARNESS_LABELS[body.harness]
                     ),
                     "credentials": body.allow_credentials or body.allow_agents,
+                    **({"protection_only": True} if body.protection_only else {}),
                 },
                 105,
             )
@@ -700,7 +796,8 @@ def create_app(runtime) -> FastAPI:
                 agent_plugins.connect,
                 runtime,
                 body.harness,
-                allow_context=True,
+                allow_context=body.allow_context,
+                protection_only=body.protection_only,
                 allow_credentials=body.allow_credentials,
                 driver=driver,
             )
@@ -723,6 +820,12 @@ def create_app(runtime) -> FastAPI:
                 runtime.threats.record_block(decision, harness=body.harness, source="approval")
             return decision
 
+        try:
+            remote, review = codex_scope(body.event, body.harness)
+        except ValueError:
+            return outcome(False, "invalid_request")
+        if remote or review:
+            return outcome(False, "invalid_request")
         rendered = canonical(body.event)
         if len(rendered.encode()) > 16384 or detect_credentials(rendered):
             return outcome(False, "invalid_request")
@@ -800,6 +903,7 @@ def create_app(runtime) -> FastAPI:
                 or (body.decision == "pass" and body.reason == "Allowed once in ADR"),
             ),
         )
+        runtime.read_test.observe(body)
         if body.phase == "pre" and body.artifact is not None:
             runtime.threats.record_block(body.model_dump(), harness=body.harness, source="hook")
         return {"recorded": True}
@@ -1145,8 +1249,7 @@ def create_app(runtime) -> FastAPI:
             ],
             "instructions": (
                 "Use $VARIABLE in adr_run_command. Its bash process and child code receive the values. "
-                "In the unified ADR plugin all saved variables are available automatically. "
-                "Supply your command's absolute cwd; there is no project-specific setup. "
+                "Use only the variables listed for this connection. Supply the absolute working directory. "
                 "Normal agent shells do not have these variables. Never ask for or print their values."
             ),
         }

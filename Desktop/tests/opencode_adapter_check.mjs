@@ -37,21 +37,28 @@ await plugin.setup({
 });
 assert.equal(servers.get("adr_context").type, "local");
 assert.equal(servers.get("adr_context").disabled, false);
+// V2 Promise callbacks use path, completed/error, and separate output/content/metadata.
+const call = { tool: "read", input: { path: "secret.txt" }, sessionID: "synthetic", agent: "test",
+  id: "call1", messageID: "msg1", codemode: false };
 await assert.rejects(
-  callbacks.get("execute.before")({ tool: "read", input: { filePath: "secret.txt" }, sessionID: "synthetic" }),
+  callbacks.get("execute.before")(call),
   error => /vault/i.test(error.message) && !error.message.includes(secret),
 );
-const completed = {
-  tool: "read", input: {}, sessionID: "synthetic", status: "success",
-  result: { content: "text", metadata: { credential: secret } },
-};
-await callbacks.get("execute.after")(completed);
-assert.equal(JSON.stringify(completed.result).includes(secret), false);
-assert.match(completed.result.content, /vault/i);
-const failed = {
-  tool: "read", input: {}, sessionID: "synthetic", status: "error",
-  error: { message: "Failure", details: secret },
-};
+const shell = { ...call, tool: "shell", input: { command: "pwd" }, codemode: true, info: { name: "shell" } };
+await callbacks.get("execute.before")(shell);
+const ordinary = { ...shell, status: "completed", result: { output: { exitCode: 0 }, content: "ordinary" } };
+await callbacks.get("execute.after")(ordinary);
+assert.deepEqual(ordinary.result, { output: { exitCode: 0 }, content: "ordinary" });
+for (const sensitivePart of [{ output: { value: secret } }, { metadata: { credential: secret } },
+                             { content: [{ type: "text", text: secret }] }]) {
+  const completed = { ...call, codemode: true, status: "completed",
+    result: { content: [{ type: "text", text: "ordinary" }], ...sensitivePart } };
+  await callbacks.get("execute.after")(completed);
+  assert.deepEqual(Object.keys(completed.result), ["content"]);
+  assert.equal(JSON.stringify(completed.result).includes(secret), false);
+  assert.match(completed.result.content, /vault/i);
+}
+const failed = { ...call, status: "error", error: { message: "Failure", metadata: { details: secret } } };
 await callbacks.get("execute.after")(failed);
 assert.match(failed.error.message, /vault/i);
 assert.equal(JSON.stringify(failed.error).includes(secret), false);

@@ -13,7 +13,7 @@ DENIAL_REASONS = {
     "safety_timeout": "ADR's safety check timed out; no approval was granted.",
     "vault_execution_required": (
         "Use adr_run_command for saved $VARIABLE credentials. "
-        "It is built into the ADR plugin; no separate vault setup is needed. "
+        "Enable credential use for this agent in ADR Setup first. "
         "Local programs receive the values and the model receives filtered output."
     ),
     "credential_check_unavailable": (

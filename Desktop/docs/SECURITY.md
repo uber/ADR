@@ -12,7 +12,7 @@ authentication method, and path scope are stored alongside its secret in the
 authenticated encrypted record. Merely altering a destination in SQLite cannot
 redirect that secret. Values are not exported through a generic secret API.
 
-Environment credential use is included in the owner-approved ADR plugin. Their variable
+Environment credential use requires a separate choice in agent setup. Their variable
 names and values are encrypted together in the local profile. The native host supplies them
 to an authorized child process, not to the core, MCP tool arguments, or a
 global agent environment. Raw command/output text is not retained in the
@@ -58,14 +58,16 @@ macOS privacy attribution across every rebuild.
   approval dialog; they cannot grant themselves approval or administer the app. MCP capabilities
   cannot alter policies, create credentials, mint owner sessions, or approve
   their own requests.
-- **Connect installed agents** is one consent action for device-wide history
-  search, protection hooks, and automatic use of all current/future environment
-  credentials. Programs intentionally receive real values; the model should not.
-  There is no per-project or per-key workflow in the unified plugin.
+- New connections start with protection only, without MCP grants. Owners can
+  separately authorize search and credential commands. Variable selection,
+  per-command approval and optional project limits are enforced by the local
+  API and native execution path. Automatic use and future variables require
+  opt-in; older full-access grants retain those choices until changed. Programs
+  receive real values. Starting-directory restrictions are not OS isolation.
   Older manually configured history, selected-entry, project, and API-only grants
   retain their original scopes. A plugin upgrade replaces its history-only grant
   after success instead of widening the previously issued token.
-- Agent integration setup bundles hooks, Context, and vault command tools. CLI setup
+- Agent integrations include hooks and only the approved optional tools. CLI setup
   in native-app mode requires an owner's native confirmation; an unprivileged
   local request cannot approve itself or receive a raw capability. Browser
   setup retains owner/CSRF checks. Failed fresh installs revoke the new grant;
@@ -96,7 +98,7 @@ a command cannot access sensitive files. ADR does not claim to mediate arbitrary
 command or third-party-tool filesystem access. Use an OS sandbox for that
 threat model.
 
-The standalone guardian emits native deny/withhold output if the core fails,
+The standalone guardian requests denial, withholding or a Claude turn stop if the core fails,
 is missing, has invalid output, or exceeds its four-second evaluation budget.
 A checked operation awaiting a native owner decision can explicitly extend
 that deadline to 120 seconds; a stalled evaluator cannot silently become an
@@ -134,7 +136,9 @@ is insufficient. Wrappers, custom environments, conflicting project definitions,
 and configurations the verifier cannot parse fall back to ordinary protection.
 Other harness-level approval and trust controls remain in force.
 
-Reference contracts and provider-specific limits are in [hook support](HOOKS.md).
+See [hook support](HOOKS.md) for the finite set of typed Claude replacement
+formats, native patch limits, activation checks, and treatment of remote and
+review-only Codex events. In particular, a turn stop is not a redaction guarantee.
 
 ## Artifact intelligence
 

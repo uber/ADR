@@ -117,6 +117,9 @@ def main(argv=None):
         action="store_true",
         help="Consent to read-only captured conversation access",
     )
+    connect.add_argument(
+        "--protection-only", action="store_true", help="Install one agent's hooks without history or vault",
+    )
     connect.add_argument("--state-dir", type=Path, default=default_state_dir())
     context = sub.add_parser("context", help="Run ADR Context MCP for an already connected agent")
     context.add_argument("--harness", choices=("claude", "codex", "opencode", "copilot"), required=True)
@@ -194,9 +197,12 @@ def main(argv=None):
             from .mcp_server import serve as mcp_serve
 
             receipt = read_receipt(args.state_dir, args.harness)
-            if not receipt or receipt.get("status") != "configured":
+            if not receipt or receipt.get("status") != "configured" or not receipt.get("grant_id"):
                 raise ValueError("Connect ADR to this agent before starting ADR Context")
-            return mcp_serve(args.state_dir / "agents" / f"{receipt['grant_id']}.json")
+            access = args.state_dir / "agents" / f"{receipt['grant_id']}.json"
+            if read_private_json(access).get("history_scope") == "none":
+                raise ValueError("This connection has no conversation-history access")
+            return mcp_serve(access)
         if args.command == "capture":
             from .collector import capture_worker
 
@@ -239,15 +245,13 @@ def main(argv=None):
             return 1 if any(item.get("status") == "failed" for item in results) else 0
 
         if args.command == "connect":
-            if not args.allow_device_context and not args.allow_agent_access:
-                parser.error(
-                    "Add --allow-agent-access to connect the ADR plugin, or --allow-device-context "
-                    "for a legacy history-only connection to one agent"
-                )
+            if sum((args.allow_device_context, args.allow_agent_access, args.protection_only)) != 1:
+                parser.error("Choose --protection-only, --allow-device-context or --allow-agent-access")
             if args.harness == "all" and not args.allow_agent_access:
-                parser.error("Use --allow-agent-access when connecting all installed agents")
+                parser.error("Name one agent or use --allow-agent-access for full access on all agents")
             consent = (
                 {"allow_agents": True} if args.harness == "all"
+                else {"protection_only": True} if args.protection_only
                 else {"allow_context": True, "allow_credentials": args.allow_agent_access}
             )
             owner_file = args.state_dir / "owner-access.json"

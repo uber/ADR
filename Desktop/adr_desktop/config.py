@@ -3,6 +3,7 @@
 import hashlib
 import os
 import platform
+import plistlib
 import secrets
 import sys
 from pathlib import Path
@@ -19,6 +20,18 @@ DEFAULT_SETTINGS = {
     "inventory_enabled": False,
     "onboarding_complete": False,
 }
+
+
+def preview_build():
+    if not getattr(sys, "frozen", False) or sys.platform != "darwin":
+        return None
+    try:
+        info = plistlib.loads((Path(sys.executable).parents[2] / "Info.plist").read_bytes())
+        if info.get("ADRSourceRevision"):
+            return f"Build {info['CFBundleVersion']} · {info['ADRSourceRevision'][:8]}"
+    except (OSError, KeyError, IndexError, ValueError, plistlib.InvalidFileException):
+        pass
+    return None
 
 
 def token() -> str:

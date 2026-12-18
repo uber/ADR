@@ -10,16 +10,17 @@ from pathlib import Path
 from . import __version__
 from .approval_queue import ApprovalQueue
 from .collector import SOURCE_LABELS, Collector
-from .config import CAPTURE_INTERVAL_SECONDS, command_prefix, token, token_hash, utcnow
+from .config import CAPTURE_INTERVAL_SECONDS, command_prefix, preview_build, token, token_hash, utcnow
 from .detection.inline.feed.api_v1 import compile_generation
 from .detection.operation import project_path
 from .evaluate import VaultGuard
 from .guard import GUARD_VERSION, publish_target, upgrade_guard
-from .hooks import installed
-from .integrations.agents import HARNESS_LABELS, configuration_path, configured, read_receipt
+from .hooks import claude_failure_policy_installed, installed
+from .integrations.agents import HARNESS_LABELS, access_revision, configuration_path, configured, read_receipt
 from .native import NativeBridge
 from .protection.policy import validate_rule
 from .protection.presets import STARTER_ID, starter_preview
+from .protection_check import ProtectionCheck
 from .security_reviews import SecurityReviews
 from .storage.files import atomic_json, canonical, read_private_json
 from .storage.ids import new_id
@@ -44,6 +45,7 @@ class Runtime:
         self.state_dir = state_dir
         self.store = Store(state_dir)
         self.native = native or NativeBridge()
+        self.build = preview_build()
         self.owner_token = token()
         self.hook_token = token()
         self.port = 0
@@ -60,6 +62,7 @@ class Runtime:
         self.policy_error = None
         self.policy = self._load_policy()
         self.threats = ThreatProtection(self)
+        self.read_test = ProtectionCheck(self)
         if __import__("os").name != "nt":
             publish_target(state_dir)
             upgrade_guard(state_dir)
@@ -265,6 +268,10 @@ class Runtime:
         confirm_all_environment=False,
         confirm_agent=False,
     ):
+        # Compatibility with the original explicit all-access internal grant.
+        if kind == "agent" and confirm_agent and credentials is None:
+            credentials, approval_mode = ["*"], "automatic"
+            confirm_device_history = confirm_all_environment = confirm_automatic = True
         credentials = list(dict.fromkeys(credentials or []))
         if (
             kind not in ("legacy", "history", "context", "vault", "execution", "agent")
@@ -272,11 +279,16 @@ class Runtime:
         ):
             raise ValueError("Choose history search or credential access")
         if kind == "agent":
-            if not confirm_agent or project or credentials:
-                raise ValueError("Confirm the ADR integration before enabling automatic credential use")
-            credentials, history_scope, approval_mode = ["*"], "device", "automatic"
+            if not confirm_agent or not credentials:
+                raise ValueError("Confirm the ADR integration and choose credentials")
+            if credentials == ["*"] and not confirm_all_environment:
+                raise ValueError("Confirm access to all current and future environment credentials")
+            if approval_mode == "automatic" and not confirm_automatic:
+                raise ValueError("Confirm automatic command execution")
+            history_scope = "device" if confirm_device_history else "none"
         elif kind in ("history", "context"):
-            if not confirm_device_history or project or credentials or approval_mode != "ask":
+            if (not confirm_device_history or (project and kind != "context")
+                    or credentials or approval_mode != "ask"):
                 raise ValueError(
                     "Confirm read-only access to all captured history; no credentials are included"
                 )
@@ -303,6 +315,12 @@ class Runtime:
                 raise ValueError("Existing-style connections require a project and per-request approval")
             project = project_path(project)
             history_scope = "project"
+        if kind in ("agent", "context") and project:
+            if not Path(project).expanduser().is_absolute() or not Path(project).expanduser().is_dir():
+                raise ValueError("Choose an existing absolute project directory")
+            project = project_path(project)
+            if history_scope == "device":
+                history_scope = "project"
         available = (
             self.environment_vault.entries() if kind in ("execution", "agent") else self.broker.credentials()
         )
@@ -330,7 +348,8 @@ class Runtime:
         try:
             atomic_json(
                 access_file,
-                {"id": identifier, "token": capability, "state_dir": str(self.state_dir), "kind": kind},
+                {"id": identifier, "token": capability, "state_dir": str(self.state_dir),
+                 "kind": kind, "history_scope": history_scope},
             )
         except Exception:
             self.store.execute("DELETE FROM grants WHERE id=?", (identifier,))
@@ -389,33 +408,48 @@ class Runtime:
             )
         except (OSError, ValueError):
             bridge_ready = False
-        context_connected = {}
-        vault_connected = {}
-        agent_available = {}
+        connections = {}
         driver = getattr(self, "integration_driver", None) or NativePluginDriver()
         for harness in HARNESS_LABELS:
             try:
                 driver.executable(harness)
-                agent_available[harness] = True
+                available = True
             except (OSError, ValueError):
-                agent_available[harness] = False
+                available = False
+            principal, receipt, repair = None, None, False
             try:
                 receipt = read_receipt(self.state_dir, harness)
-                principal = self.store.one(
-                    "SELECT kind FROM grants WHERE id=? AND revoked=0",
-                    (receipt["grant_id"],),
-                ) if receipt else None
-                context_connected[harness] = bool(
-                    receipt
-                    and configured(self.state_dir, harness)
-                    and principal
-                )
-                vault_connected[harness] = bool(context_connected[harness] and principal["kind"] == "agent")
+                if receipt and receipt["status"] != "disconnected":
+                    grant_id = receipt["grant_id"]
+                    if grant_id:
+                        principal = self.store.one(
+                            "SELECT kind,history_scope,approval_mode,project,credentials FROM grants "
+                            "WHERE id=? AND revoked=0", (grant_id,),
+                        )
+                    repair = not configured(self.state_dir, harness) or bool(grant_id and not principal)
             except (OSError, ValueError, KeyError):
-                context_connected[harness] = False
-                vault_connected[harness] = False
+                repair = True
+            installed_hook = installed(harness, state_dir=self.state_dir)
+            principal = principal or {}
+            connections[harness] = {
+                "available": available, "installed": installed_hook,
+                "read_test": self.read_test.result(harness) if installed_hook else None,
+                "needs_repair": repair,
+                "access_revision": access_revision(receipt, principal),
+                "managed": bool(receipt and receipt.get("status") == "configured"),
+                "last_event": self.store.one(
+                    "SELECT timestamp,decision FROM hook_events WHERE harness=? AND timestamp>=? "
+                    "ORDER BY id DESC LIMIT 1", (harness, (receipt or {}).get("updated_at", "")),
+                ),
+                "context_connected": principal.get("history_scope") in ("device", "project"),
+                "vault_connected": principal.get("kind") == "agent",
+                "credential_ids": json.loads(principal.get("credentials", "[]")),
+                "automatic": principal.get("approval_mode") == "automatic",
+                "project": principal.get("project", ""),
+            }
         return {
             "version": __version__,
+            "build": self.build,
             "running": True,
             "state_dir": str(self.state_dir),
             "collector": self.collector.status(),
@@ -439,23 +473,18 @@ class Runtime:
                 {
                     "harness": harness,
                     "name": name,
-                    "available": agent_available[harness],
-                    "installed": installed(harness, state_dir=self.state_dir),
+                    **connections[harness],
                     "output_check": installed(harness, phase="post", state_dir=self.state_dir),
                     "prompt_check": installed(harness, phase="prompt", state_dir=self.state_dir),
-                    "context_connected": context_connected[harness],
-                    "vault_connected": vault_connected[harness],
-                    "needs_update": not vault_connected[harness]
+                    "needs_update": connections[harness]["needs_repair"]
+                    or (connections[harness]["installed"] and not connections[harness]["managed"])
                     or not bridge_ready
+                    or (harness == "claude" and not claude_failure_policy_installed(self.state_dir))
                     or (harness in ("claude", "codex")
                         and not installed(harness, phase="prompt", state_dir=self.state_dir))
                     or (
                         harness != "copilot"
                         and not installed(harness, phase="post", state_dir=self.state_dir)
-                    ),
-                    "last_event": self.store.one(
-                        "SELECT timestamp,decision FROM hook_events WHERE harness=? ORDER BY id DESC LIMIT 1",
-                        (harness,),
                     ),
                 }
                 for harness, name in HARNESS_LABELS.items()
@@ -469,6 +498,7 @@ class Runtime:
         }
 
     def close(self):
+        self.read_test.cancel()
         self.hook_approvals.close()
         self.reviews.close()
         self.collector.close()

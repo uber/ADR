@@ -151,6 +151,10 @@ def trusted_grant_id(event, harness, state_dir):
             }[server]
             if authorized.get("kind") != expected:
                 return False
+            if authorized.get("history_scope") == "none" and any(
+                name.endswith(tool) for tool in TOOLS["adr_context"] - {"adr_status"}
+            ):
+                return False
             grant_ids.add(access["id"])
         return next(iter(grant_ids)) if len(grant_ids) == 1 else False
     except (OSError, ValueError, KeyError, TypeError, RuntimeError, AttributeError):

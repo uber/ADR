@@ -1,61 +1,71 @@
 # ADR agent integration
 
-**ADR Context is an agent capability, not a separate desktop destination.**
-Its MCP tools search captured conversations across agents and projects on
-the current endpoint. A dedicated human-facing Context UI is P2.
+## Start with protection only
 
-## P0: one ADR plugin for installed agents
+Choose **Setup & settings → Protection → Connect** next to one supported agent.
+Leave both optional permissions off and choose **Save access**. For several new
+agents, **Connect installed agents** lets you uncheck agents to leave untouched.
+When updating agents with existing sharing, bulk update preserves each existing
+scope; use **Manage access** on one row to change it. Restart agents and review
+native trust prompts after every install or update.
 
-The ADR integration combines:
+| Choice | Effect |
+| --- | --- |
+| Protection only (default) | Local pre-tool file and artifact checks, plus supported prompt and output checks. No agent MCP permission, no history search, no credential-backed commands. File rules apply across connected agents. Hook activity is recorded independently of capture. |
+| Search captured history | Read-only access across captured agents. With no project limit this includes all projects. Does not start capture. |
+| Use saved credentials | Choose named variables. New variables are excluded unless you explicitly select **All current and future variables**. Commands ask first unless you enable automatic use. Programs receive actual values. No history access unless separately selected. |
+| Limit to a project | Restricts history to that project and command starting directories to that folder or descendants. Does not confine child processes, files or network activity. |
 
-- Protection hooks/plugin callbacks for file decisions and supported
-  credential-output checks.
-- UserPromptSubmit checks in updated Claude Code/Codex packages, blocking
-  recognized pasted credentials and directing the user to the local vault UI.
-- A single `adr` MCP server with conversation search and credential-backed
-  command execution. History uses the local captured-session database and
-  full-text index; commands use the native host and encrypted local vault.
-- A short usage guide: use saved `$VARIABLE` names and run credential-dependent
-  programs through `adr_run_command`. Local programs receive actual values;
-  the model receives filtered results, never a raw-value retrieval tool.
+Turn off both optional permissions to return to protection only. Changing scope
+replaces, never widens, an issued token. A downgrade revokes the old grant before
+replacing the plugin, even if installation then fails. An additive vault upgrade
+can keep the previous same-scope read-only grant on failure. API-only GET grants
+and older standalone integrations are separate. Neither capture nor security
+reviews, including background work, are enabled by setup.
 
-The existing Sensor collection path remains the source of conversation data.
-MCP and the existing Sessions view use the same backend search service. A
-future Context UI will be another client of that service, not a separate
-collection or search implementation.
-
-## Connect
-
-Keep ADR running and choose **Setup & settings → Protection → Connect installed agents**.
-The top bar lists agents with configured hooks and links to this shared setup;
-it does not claim that all hooks are loaded or every operation is protected.
-Detailed connection status stays in setup, not on individual protection pages.
-Local capture is independent and does not need an agent connection. The equivalent CLI is:
+CLI examples (use the app's `Contents/Resources/core/ADRCore` in a bundled install):
 
 ```sh
-adr-desktop connect all --allow-agent-access
+adr-desktop connect codex --protection-only
+# Alternative: protection and device-wide read-only history, no vault
+adr-desktop connect codex --allow-device-context
 ```
 
-For a bundled app, use its `Contents/Resources/core/ADRCore` executable in
-place of `adr-desktop`. The macOS app asks for native owner confirmation.
-Headless development uses its existing private owner capability.
+Use the UI for fine-grained scopes. The legacy `--allow-agent-access` flag
+explicitly requests **device-wide history and automatic use of all current and
+future variables**. Do not use that flag to refresh a scoped connection. The
+macOS app asks for native confirmation; headless CLI setup uses the owner capability.
 
-Setup covers all installed supported CLIs in one action. It authorizes searching
-captured conversations across the device and using every saved environment
-credential, including future additions, in local commands. It does not authorize
-changing ADR policies. There is no per-project setup or per-credential selection.
-File rules and explicit command-approval settings still apply.
+## Test protection
 
-The result reports configured, missing, and failed agents separately. Setup is
-safe to repeat; it reuses existing active integration capabilities. After
-installing another supported agent, run the same action again. Native trust
-prompts and managed restrictions are not bypassed. A fresh agent session is
-needed to load the new MCP tools.
+1. With ADR running and file rules enabled, restart the configured agent and
+   review its trust prompts. Click **Test protection** next to that agent.
+2. Copy the generated request into one fresh agent session. It asks for two
+   separate reads of temporary synthetic files. The agent may send paths and test
+   text to its provider and incur charges. ADR itself makes no inference request.
+3. Enter the first file's code. Confirm only if **the second tool result** shows
+   an ADR denial, not merely a refusal in model prose. Otherwise cancel and check
+   trust. If either report is missing, no passing result is shown.
 
-No plugin or wider permission is enabled just by installing a new app build.
-Old `--allow-device-context` setup for a single agent remains read-only.
+Verification requires fresh pre-tool reports for the two exact paths, the selected
+agent, matching reported session IDs, a pass and the unique test-rule denial,
+plus your confirmation and code. If the agent omits a session ID, this
+check cannot verify the pair. It is a guided check, not independent
+attestation. A local, time-limited rule applies only to the test file and
+selected agent. It never replaces saved policy. Finish, cancel or wait five
+minutes to clean up. Hook activity and the agent's own logs may remain.
+
+The result lasts for this app session. Retest after changing trust, agent,
+configuration or rules. It says nothing about other operations, automatic
+skill loads or prompt/output coverage. A missing report is **not** proof that
+access succeeded or that enforcement worked. See [hook limits](HOOKS.md).
 
 ## Packaging
+
+The `.mcp.json` file or opencode MCP registration below is present **only**
+when history or credential use is enabled. Protection-only packages omit the
+vault skill and MCP definitions. The Context-only server is `adr_context`;
+connections with vault command access use `adr`.
 
 - Claude Code: a local native plugin with `.claude-plugin/plugin.json`,
   `hooks/hooks.json`, and `.mcp.json`.
@@ -72,15 +82,13 @@ are bound to one ADR profile and are not redistributable artifacts: they
 contain local paths to capability files, never the bearer tokens themselves.
 The open-source source code generates fresh bundles on each device.
 
-An already-unified integration update reuses its capability rather than creating
-duplicate grants. Upgrading a Context-only installation issues a new capability,
-then revokes the old one on success. Failure revokes the new capability and
-preserves the previous read-only scope for recovery. An existing read-only token
-is never upgraded in place. Successfully installing the native plugin removes
+An unchanged scope reuses the current grant. Successfully installing the native plugin removes
 older direct ADR hook entries to avoid duplicate callbacks. Other hook and
 plugin entries are not removed.
 
 ## Agent tools
+
+Only tools for the approved scopes are advertised.
 
 | Tool | Purpose |
 | --- | --- |

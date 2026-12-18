@@ -1,5 +1,39 @@
 # P0 validation record
 
+## Community access and read verification — December 18, 2026
+
+Local Linux x86_64 checks on `desktop-dev`:
+
+- Desktop: 1,078 tests passed on each of Python 3.11.2 and 3.13.16. Both
+  runs emitted a Starlette TestClient deprecation warning. Sensor including
+  Discovery: 1,258 passed on Python 3.11, including the shared-source check.
+  Public-registry fixtures no longer inherit this machine's system npm and pip
+  mirrors. Separate fixtures verify private mirror identity.
+- All seven synthetic Chromium suites passed. The setup suite cancels a
+  temporary challenge, then runs the real compiled guardian against two
+  **synthetic** Claude Code shell callbacks. It checks the pass and denial,
+  loopback reports, code, cleanup, and invalidation after changing access.
+  This does not prove a live agent installed, trusted or honored its hooks.
+- Ruff, all 12 import contracts, JavaScript syntax, actionlint, lock checks,
+  shared-source sync and Desktop wheel resource inspection passed. Preview
+  staging tests used synthetic artifacts, including a mismatched checksum.
+- The upstream drift check matched 19 reviewed schemas/declarations. Local
+  contract tests cover typed Claude replacements in the native guardian and
+  Python, launcher-failure settings, Codex remote/review handling, multiple
+  patch targets, activation retries and current opencode v2 result fixtures.
+- Isolated Linux CLI smoke checks used temporary homes with no external network.
+  Claude Code 2.1.345 accepted the generated plugin manifests. Codex 0.179.0
+  discovered the three hooks and the new diagnostic correctly reported each
+  as untrusted. The opencode 2.4.2 activation check found the local plugin.
+  These are registration checks, not approval, inference or enforcement tests.
+- No live model or account, production credential, user profile, release or
+  update was exercised. The changed native approval UI and downloaded macOS
+  app still need macOS CI and manual checks. Repeat the [guided read check](AGENT_INTEGRATION.md#test-protection)
+  on each advertised agent version, before and after a manual upgrade. Test
+  prompt checks, output withholding and exact artifact blocking separately.
+
+## Earlier macOS validation
+
 Validated locally through October 7, 2026, on macOS 26.7 / Apple Silicon with
 Python 3.11.16. This is a developer-preview validation record, not a claim of
 production certification or cross-platform native testing. Earlier runs are

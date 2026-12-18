@@ -48,12 +48,43 @@ static const char *denial_reason(const char *decision) {
     if (strcmp(decision, "deny:safety_timeout") == 0)
         return "ADR's safety check timed out; no approval was granted.";
     if (strcmp(decision, "deny:vault_execution_required") == 0)
-        return "Use adr_run_command for saved $VARIABLE credentials. It is built into the ADR plugin; no separate vault setup is needed. Local programs receive the values and the model receives filtered output.";
+        return "Use adr_run_command for saved $VARIABLE credentials. Enable credential use for this agent in ADR Setup first. Local programs receive the values and the model receives filtered output.";
     if (strcmp(decision, "deny:credential_check_unavailable") == 0)
         return "ADR could not check this tool result against saved credentials. The result was withheld. Open Credential vault in ADR to check storage.";
     if (strcmp(decision, "deny:known_malicious_artifact") == 0)
         return "ADR blocked a known malicious artifact. Review Malicious artifacts in ADR.";
     return NULL;
+}
+
+/* Closed result templates, checked against integrations/events.py in tests.
+ * Only the selector crosses the pipe. No argument or output bytes are reused. */
+#define NOTICE "\"ADR withheld this tool result. Check the credential vault and hook status.\""
+static void claude_post(const char *decision) {
+    static const struct { const char *selector; const char *json; } outputs[] = {
+        {"claude:mcp", NOTICE},
+        {"claude:bash", "{\"stdout\":" NOTICE ",\"stderr\":\"\",\"interrupted\":false,\"isImage\":false}"},
+        {"claude:read", "{\"type\":\"text\",\"file\":{\"filePath\":\"[withheld]\",\"content\":" NOTICE
+                        ",\"numLines\":1,\"startLine\":1,\"totalLines\":1}}"},
+        {"claude:edit", "{\"filePath\":\"[withheld]\",\"oldString\":\"\",\"newString\":" NOTICE
+                        ",\"originalFile\":null,\"structuredPatch\":[],\"userModified\":false,\"replaceAll\":false}"},
+        {"claude:write", "{\"type\":\"update\",\"filePath\":\"[withheld]\",\"content\":" NOTICE
+                         ",\"structuredPatch\":[],\"originalFile\":null}"},
+        {"claude:grep", "{\"mode\":\"content\",\"numFiles\":0,\"filenames\":[],\"content\":" NOTICE "}"},
+        {"claude:glob", "{\"durationMs\":0,\"numFiles\":0,\"filenames\":[],\"truncated\":true}"},
+        {"claude:webfetch", "{\"bytes\":0,\"code\":0,\"codeText\":\"\",\"result\":" NOTICE
+                            ",\"durationMs\":0,\"url\":\"https://withheld.invalid/\"}"},
+        {"claude:websearch", "{\"query\":\"[withheld]\",\"results\":[" NOTICE "],\"durationSeconds\":0}"},
+    };
+    for (size_t i = 0; i < sizeof(outputs) / sizeof(outputs[0]); ++i) {
+        if (strcmp(decision, outputs[i].selector) == 0) {
+            printf("{\"hookSpecificOutput\":{\"hookEventName\":\"PostToolUse\","
+                   "\"updatedToolOutput\":%s,\"additionalContext\":" NOTICE "}}\n", outputs[i].json);
+            return;
+        }
+    }
+    /* Missing core, malformed result or unknown output schema. Don't claim redaction. */
+    puts("{\"continue\":false,\"stopReason\":\"ADR cannot safely replace this result. "
+         "Stop and review the tool output locally.\"}");
 }
 
 static void emit(const char *harness, const char *decision) {
@@ -79,7 +110,7 @@ static void emit(const char *harness, const char *decision) {
         : "ADR could not run its local safety check. Open the ADR app and retry.";
     if (post_tool) {
         if (strcmp(harness, "claude") == 0)
-            printf("{\"hookSpecificOutput\":{\"hookEventName\":\"PostToolUse\",\"updatedToolOutput\":\"%s\"}}\n", reason);
+            claude_post(decision);
         else if (strcmp(harness, "codex") == 0)
             printf("{\"decision\":\"block\",\"reason\":\"%s\"}\n", reason);
         else if (strcmp(harness, "opencode") == 0)
@@ -213,7 +244,9 @@ int main(int argc, char **argv) {
     if (!eof || !WIFEXITED(status) || WEXITSTATUS(status) != 0) invalid = 1;
     if (memchr(response, '\0', used) != NULL) invalid = 1;
     while (used && (response[used - 1] == '\n' || response[used - 1] == '\r')) response[--used] = '\0';
-    if (!invalid && (strcmp(response, "pass") == 0 || strcmp(response, "ask") == 0
+    if (!invalid && post_tool && strcmp(harness, "claude") == 0 && strncmp(response, "claude:", 7) == 0)
+        claude_post(response);
+    else if (!invalid && (strcmp(response, "pass") == 0 || strcmp(response, "ask") == 0
                     || strcmp(response, "deny") == 0 || strcmp(response, "secret") == 0
                     || denial_reason(response) != NULL))
         emit(harness, response);

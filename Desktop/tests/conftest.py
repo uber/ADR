@@ -216,3 +216,16 @@ def add_credential(runtime):
 
 def grant_token(runtime, grant):
     return json.loads((runtime.state_dir / "agents" / f"{grant['id']}.json").read_text())["token"]
+
+
+@pytest.fixture
+def system_registries(tmp_path, monkeypatch):
+    """Synthetic system configuration, independent of a developer's managed mirrors."""
+    from adr_desktop.detection.inline import artifacts
+
+    root = tmp_path / "system"
+    root.mkdir()
+    monkeypatch.setattr(artifacts, "SYSTEM_NPMRC", root / "npmrc")
+    monkeypatch.setattr(artifacts, "PREFIX_NPMRC", ())
+    monkeypatch.setattr(artifacts, "SYSTEM_PIP", root / "pip.conf")
+    return root

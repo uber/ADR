@@ -13,7 +13,7 @@ import pytest
 from adr_discovery import cli
 from adr_discovery.world import host_identity
 
-REPO = Path(__file__).resolve().parents[3]
+REPO = Path(__file__).resolve().parents[4]
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX account database")

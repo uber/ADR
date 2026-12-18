@@ -153,8 +153,8 @@ containers = ["adr_desktop"]
 exhaustive = true
 layers = [
     """__main__ : access_status : agent_plugins : api : approval_queue : cli : collector : config :
-    conversation_view : credential_activity : evaluate : guard : hooks : local_client : mcp_server :
-    mcp_trust : native : prompt_guard : runtime : security_reviews : store : threat_feed :
+    conversation_view : credential_activity : evaluate : guard : hook_health : hooks : local_client : mcp_server :
+    mcp_trust : native : prompt_guard : protection_check : runtime : security_reviews : store : threat_feed :
     threat_protection""",
     "integrations",
     "protection | vault",

@@ -89,7 +89,7 @@ directory with `shasum -a 256 -c SHA256SUMS`. The application ZIP is created wit
 `ditto` and tested after extraction, retaining its executable permissions and
 bundle structure.
 
-Preview archives are retained for fourteen days. The app's `Info.plist` records
+New CI preview archives request 90 days of retention, subject to repository limits. The app's `Info.plist` records
 its package version, CI build number, development channel, and source commit.
 PR runs test packaging but do not upload downloadable application previews.
 
@@ -98,6 +98,50 @@ They are not automatically installed or sent to existing users. No GitHub
 Release, package-registry upload, updater rollout, signing certificate, or
 notarization credential is configured. Public distribution and its signing
 requirements are a separate launch decision.
+
+## Updating a Community preview
+
+Updates are manual. ADR never checks for downloads in the background.
+The version row in **Setup & settings → App & local data** shows the running
+build number and short revision for CI builds. **View previews** opens GitHub
+in your browser. If no `desktop-preview-N` prerelease exists yet, use a green
+[CI preview](#trying-a-preview) or build from source.
+
+1. Choose a newer numbered preview, not the Sensor release. Download
+   `ADR-Community-macos-arm64.zip` or `ADR-Community-macos-x86_64.zip` for your
+   Mac and `SHA256SUMS` from **the same tag**. In that directory run, for example,
+   `grep '  ADR-Community-macos-arm64.zip$' SHA256SUMS | shasum -a 256 -c -`.
+   Require `OK`; stop on missing or mismatched files. Checksums detect changed
+   bytes, not publisher identity. These builds are not notarized.
+2. Quit ADR and the connected agents. Keep a private backup of the profile
+   and previous app. Extract the ZIP, verify `codesign --verify --deep --strict ADR.app`,
+   then replace the app at the same path. Do not bypass OS security restrictions.
+3. Open ADR, compare the build to `preview.json`, review configured permissions,
+   restart agents, complete any required trust prompts and repeat **Test protection**.
+   If necessary quit and replace the previous app. Do not restore stale access
+   grants from backups or assume that a newer database supports downgrading.
+
+### Maintainer: stage a durable preview
+
+After launch review, select a successful push run whose artifacts are still available.
+From `Desktop/`, run `python3 scripts/prepare_preview.py RUN_ID` with Python 3.11+
+and an authenticated GitHub CLI. It fetches both archives from the same green
+run, checks their SHA-256 values, and stages stable filenames, checksums and
+source metadata under `dist/desktop-preview-N/`. It neither publishes nor installs.
+
+After reviewing the staged bytes, an authorized maintainer can explicitly publish
+a numbered prerelease. Replace `N` and `FULL_COMMIT_SHA` with the printed values:
+
+```sh
+cd dist/desktop-preview-N
+gh release create desktop-preview-N --repo uber/ADR --target FULL_COMMIT_SHA \
+  --prerelease --title 'ADR Community preview N' \
+  --notes 'macOS developer preview. Ad-hoc signed, not notarized. Manual update only.' \
+  ADR-Community-macos-arm64.zip ADR-Community-macos-x86_64.zip SHA256SUMS preview.json
+```
+
+Do not move a published tag or overwrite assets. Use a new successful build
+for a replacement. Numbered release assets do not depend on Actions retention.
 
 ## Reproducing checks locally
 
@@ -131,3 +175,21 @@ The packaged smoke test never enables capture or invokes a real model.
 
 If branch protection is enabled, **Desktop CI** is the intended required check.
 This workflow does not change repository access rules or branch protection.
+
+
+## Upstream hook contract check
+
+`python3 scripts/check_hook_contracts.py` compares the current stable Codex JSON
+schemas and selected Claude Agent SDK / OpenCode v2 plugin TypeScript declarations
+with `scripts/hook_contracts.json`. It downloads public definitions only, verifies
+npm package integrity, and does not install or run upstream code. The initial
+baseline uses Codex 0.179.0, Claude Agent SDK 0.3.352 and `@opencode/plugin` 2.6.4.
+A mismatch is a request for manual review, not proof of a breaking change. Review
+the named upstream declarations and update adapters and fixtures **before**
+refreshing a fingerprint. This does not replace native trust and live agent tests.
+
+The separate `Desktop upstream hook contracts` workflow runs on `desktop-dev`
+pushes so a registry outage doesn't block the offline suite or packaging. It
+also declares a weekly Monday schedule and manual trigger. Those triggers require
+the workflow on the default branch; while it exists only on `desktop-dev`, use
+a push, rerun an existing check, or run the script locally.

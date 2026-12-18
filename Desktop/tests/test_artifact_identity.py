@@ -18,7 +18,7 @@ from adr_desktop.integrations.events import event_operation
 
 
 @pytest.fixture(autouse=True)
-def isolated_identity_home(tmp_path, monkeypatch):
+def isolated_identity_home(tmp_path, monkeypatch, system_registries):
     home = tmp_path / "identity-home"
     home.mkdir(exist_ok=True)
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
@@ -523,3 +523,13 @@ def test_mcp_private_registry_environment_and_disabled_definition(tmp_path):
     assert packages(result)[0]["registry"] == "https://private.example.invalid"
     definition["disabled"] = True
     assert not inspect_mcp_definition(definition, tmp_path / "config.json", str(tmp_path)).candidates
+
+
+@pytest.mark.parametrize("command,config,body", [
+    ("npm install fixture@1.0.0", "npmrc", "registry=https://mirror.example.invalid"),
+    ("pip install fixture==1.0.0", "pip.conf", "[global]\nindex-url=https://mirror.example.invalid"),
+])
+def test_system_mirror_retains_private_identity(command, config, body, system_registries, tmp_path):
+    (system_registries / config).write_text(body)
+    result = inspect_command(command, str(tmp_path), environment={})
+    assert packages(result)[0]["registry"] == "https://mirror.example.invalid"
