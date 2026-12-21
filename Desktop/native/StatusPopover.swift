@@ -181,10 +181,15 @@ struct StatusPopover: View {
                 .help("Capture supported agents’ conversations locally. Pausing does not disable file rules.")
             }
             .frame(height: 35).padding(.horizontal, 10)
-            if model.captureChange == .failed || snapshot.captureIssue {
-                Text(model.captureChange == .failed ? "Couldn’t change capture. Check settings." :
-                        "Some activity couldn’t be captured.")
+            if model.captureChange == .failed {
+                Text("Couldn’t change capture. Check settings.")
                     .font(.caption).foregroundColor(warning).padding(.bottom, 7)
+            }
+            if snapshot.captureIssue {
+                Button { perform(.open(.insights)) } label: {
+                    Label("View capture details", systemImage: "exclamationmark.triangle")
+                }
+                .buttonStyle(.link).tint(warning).font(.callout).padding(.bottom, 7)
             }
             Divider().padding(.leading, 37)
             link("Credential vault", icon: "key", page: .vault,

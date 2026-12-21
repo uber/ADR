@@ -241,8 +241,10 @@ function updateChrome() {
   });
   const online = state.connected !== false;
   const label = document.querySelector("#app-status-label");
-  if (label) label.textContent = online ? "ADR is running" : "App connection lost";
+  const captureWarning = online && state.status.collector.warning;
+  if (label) label.textContent = !online ? "App connection lost" : captureWarning ? captureWarning.title : "ADR is running";
   document.querySelector(".status-dot")?.classList.toggle("offline", !online);
+  document.querySelector(".status-dot")?.classList.toggle("warning", Boolean(captureWarning));
   const configured = state.status.hooks.filter(hook => hook.installed);
   const agents = document.querySelector("#configured-agents");
   if (agents) {
@@ -474,6 +476,18 @@ function securityCenter(data) {
       ...events.sort(([a], [b]) => b.timestamp.localeCompare(a.timestamp)).map(([event, route, symbol, label]) =>
         capabilityLink(label, route, symbol, [event.harness && sourceName(event.harness), time(event.timestamp)].filter(Boolean).join(" · ")))));
 }
+function captureBanner(collector) {
+  const warning = collector.warning;
+  if (!warning) return null;
+  return el("div", { class: "banner warning capture-warning", role: "status" },
+    icon("alert"), el("div", {},
+      el("strong", {}, warning.title, warning.timestamp && ` · ${time(warning.timestamp)}`),
+      warning.message && el("p", {}, warning.message),
+      ...warning.details.map(item => el("p", {}, el("b", {}, item.source),
+        item.status === "failed" ? " — Capture failed: " : " — Partial capture: ", item.reason)),
+      el("p", {}, "This affects local history, not file protection. ",
+        collector.phase === "collecting" ? "ADR is retrying now." : "ADR will retry on the next scheduled capture.")));
+}
 async function overview() {
   const data = await api("/overview"), totals = data.totals;
   const intro = !state.status.settings.onboarding_complete ?
@@ -492,14 +506,13 @@ async function overview() {
           } catch { control.disabled = false; }
         }, { variant: "quiet" }))) : null;
   const heading = pageHeading("", "Your agents, at a glance", "Your local agent history and the protections you choose.");
-  const warnings = state.status.collector.error ? el("div", { class: "banner warning", role: "status" },
-    icon("alert"), el("div", {}, el("strong", {}, "Collection needs attention"), el("p", {}, state.status.collector.error))) : null;
+  const warnings = captureBanner(state.status.collector);
   const privacy = el("div", { class: "page-footnote" }, icon("lock"),
     "Collected history stays on this device. No LLM key is needed for Insights.");
   const pending = totals.pending > 0 && el("div", { class: "banner warning" }, icon("key"),
     link(`${totals.pending} credential request${totals.pending === 1 ? " needs" : "s need"} your approval`, "/credentials"));
   if (!totals.sessions && !totals.rules && !totals.credentials) return [
-    heading, intro, warnings, pending, securityCenter(data),
+    heading, warnings, intro, pending, securityCenter(data),
     card(state.status.collector.recording ? "Waiting for your first capture" : "No captured sessions yet",
       state.status.collector.recording ?
         "Capture is on. Supported agents’ readable local logs will appear here after a collection pass." :
@@ -515,11 +528,10 @@ async function overview() {
     privacy,
   ];
   const sources = new Map(data.sources.map(row => [row.source, row]));
-  const diagnostics = new Map((state.status.collector.diagnostics || []).map(row => [row.source, row]));
+  const affected = new Set((state.status.collector.warning?.details || []).map(item => item.source));
   const agents = card("Your agents", "Collection and protection are separate capabilities.",
     el("div", { class: "agent-list" }, ...Object.entries(state.status.sources).map(([key, name]) => {
-      const known = sources.get(key), health = diagnostics.get(key);
-      const bad = ["partial", "failed"].includes(health?.status);
+      const known = sources.get(key), bad = affected.has(name);
       return el("div", { class: "agent-row" }, sourceMark(key), el("div", {},
         el("strong", {}, name), el("span", { class: "muted small" }, known ? `${known.sessions} sessions` : "No captured sessions")),
       tag(bad ? "Needs attention" : known ? "Observed" : "Not observed", bad ? "amber" : known ? "green" : "neutral"));
@@ -529,7 +541,7 @@ async function overview() {
       button("Choose files to protect", () => navigate("/protection"), { variant: "card-action", symbol: "shield" }),
       button("Add a credential", () => navigate("/credentials"), { variant: "card-action", symbol: "key" })));
   return [
-    heading, intro, warnings, securityCenter(data),
+    heading, warnings, intro, securityCenter(data),
     el("div", { class: "metric-grid" },
       metric("Conversations", totals.conversations,
         `${number(totals.sessions)} captured sessions · ${number(totals.subagents)} sub-agents`, "sessions"),
@@ -2762,7 +2774,7 @@ async function settingsPage() {
         button(collector.recording ? "Pause local capture" : "Start local capture", toggleCapture,
           { id: "setup-capture-toggle", variant: collector.recording ? "secondary" : "primary", symbol: collector.recording ? "pause" : "play",
             "data-capture-toggle": "local", disabled: state.capturePending })),
-      collector.error && el("p", { class: "setup-error small", role: "status" }, collector.error),
+      captureBanner(collector),
       settingsDisclosure("capture-preferences", "Capture preferences", "Collection interval and history window",
         el("div", { class: "setting-row" }, el("div", {}, el("strong", {}, "Capture interval"), el("p", { class: "small muted" }, "Runs the Sensor over local agent logs, then waits this long before the next pass. Start capture runs the first pass immediately.")), selectControl(interval)),
         el("div", { class: "setting-row" }, el("div", {}, el("strong", {}, "History to look for"), el("p", { class: "small muted" }, "Changing this does not delete history already captured.")), selectControl(days)),
@@ -2928,6 +2940,7 @@ async function boot() {
           old.prompt_blocks !== state.status.prompt_blocks ||
           old.collector.recording !== state.status.collector.recording ||
           old.collector.phase !== state.status.collector.phase ||
+          (["/", "/settings"].includes(state.route) && JSON.stringify(old.collector.warning) !== JSON.stringify(state.status.collector.warning)) ||
           old.collector.inventory_phase !== state.status.collector.inventory_phase ||
           hookConnectionState(old.hooks) !== hookConnectionState(state.status.hooks) ||
           JSON.stringify(old.protection) !== JSON.stringify(state.status.protection) ||

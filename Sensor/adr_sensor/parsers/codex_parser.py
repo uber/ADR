@@ -149,6 +149,16 @@ class CodexParser(BaseParser):
             if not stat.S_ISREG(file_stat.st_mode):
                 return
             file_mtime = datetime.fromtimestamp(file_stat.st_mtime, tz=timezone.utc)
+        except FileNotFoundError:
+            if (
+                catalog_timestamp is not None
+                and self.max_age_days > 0
+                and catalog_timestamp < datetime.now(timezone.utc) - timedelta(days=self.max_age_days)
+            ):
+                self.record_diagnostic("file_age_skipped")
+            else:
+                self.record_diagnostic("file_stat_error")
+            return
         except (OSError, RuntimeError, ValueError, OverflowError):
             self.record_diagnostic("file_stat_error")
             return

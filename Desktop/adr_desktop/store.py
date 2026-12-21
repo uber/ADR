@@ -207,6 +207,10 @@ def _preview_excerpt(text: str, terms: list[str], length: int = 280) -> str:
     return ("…" if start else "") + text[start:end] + ("…" if end < len(text) else "")
 
 
+class HistoryFull(ValueError):
+    """The local store can't accept another snapshot within its budget."""
+
+
 class Store(Database):
     def __init__(self, state_dir: Path):
         super().__init__(state_dir)
@@ -474,7 +478,7 @@ class Store(Database):
         if len(encoded) > MAX_JSON_BYTES:
             raise ValueError("Session exceeds 8 MiB; it was not stored or clipped")
         if self.bytes_used() > MAX_STATE_BYTES:
-            raise ValueError("The local 1 GiB storage limit was reached; clear history before resuming")
+            raise HistoryFull("The local 1 GiB storage limit was reached; clear history before resuming")
         session_id = self._identity(source, payload.get("username", ""), source_id)
         digest = hashlib.sha256(encoded).hexdigest()
         timestamp, activity = _session_times(payload)

@@ -136,7 +136,7 @@ def check_passive_setup(page, runtime, writes, shots):
     expect(page.locator(".topbar button")).to_have_count(0)
 
 
-def check_capture(page, runtime):
+def check_capture(page, runtime, shots):
     open_setup(page)
 
     def reject(route):
@@ -168,6 +168,30 @@ def check_capture(page, runtime):
         assert runtime.store.settings()["recording"] is True
     finally:
         page.unroute("**/api/collector/start")
+    # A parser can report a partial result with no top-level collector error.
+    runtime.collector._set(
+        phase="partial", error=None, last_scan=datetime.now(timezone.utc).isoformat(),
+        diagnostics=[{"source": "codex", "status": "partial", "reasons": {
+            "unsupported_record_type": 2, "file_age_skipped": 8,
+        }}],
+    )
+    page.reload()
+    banner = page.locator(".capture-warning")
+    expect(banner).to_contain_text("Codex")
+    page.locator('a[data-route="/"]').click()
+    expect(banner).to_contain_text("Unrecognized record type (2)")
+    expect(banner).not_to_contain_text("file_age_skipped")
+    expect(page.locator("#app-status-label")).to_have_text("Capture incomplete")
+    page.screenshot(path=str(shots / "capture-warning.png"))
+    runtime.collector._set(diagnostics=[
+        {"source": "antigravity", "status": "failed", "reasons": {"database_error": 1}},
+    ])
+    expect(banner).to_contain_text("Google Antigravity", timeout=10000)
+    expect(banner).not_to_contain_text("Codex")
+    runtime.collector._set(phase="ready", diagnostics=[])
+    expect(banner).to_have_count(0, timeout=10000)
+    expect(page.locator("#app-status-label")).to_have_text("ADR is running")
+    open_setup(page)
     page.get_by_role("button", name="Pause local capture", exact=True).click()
     expect(page.get_by_text("Capture is paused", exact=True)).to_be_visible()
     expect(page.get_by_role("button", name="Start local capture", exact=True)).to_be_focused()
@@ -482,7 +506,7 @@ def main():
                     page.goto(f"http://127.0.0.1:{runtime.port}/#ticket={runtime.new_ticket()}")
                     page.get_by_role("heading", name="Your agents, at a glance", exact=True).wait_for()
                     check_passive_setup(page, runtime, writes, shots)
-                    check_capture(page, runtime)
+                    check_capture(page, runtime, shots)
                     check_connections(page, runtime, writes, shots)
                     check_vault_without_capture(page, runtime)
                     check_update_preferences(page, runtime, shots)

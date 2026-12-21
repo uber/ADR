@@ -193,12 +193,12 @@ enum NativeSelfTests {
         try require(MenuStatus.running(ready).barTitle == " ADR 1")
         try require(MenuStatus.running(ready).summary == "1 credential request pending")
         status["pending"] = 0
-        status["collector"] = ["recording": true, "phase": "partial"]
+        status["collector"] = ["recording": true, "phase": "partial", "warning": ["title": "Capture incomplete"]]
         status["protection"] = ["enabled": false, "rules": 3]
         let paused = try snapshot()
         try require(paused.recording && paused.captureIssue && paused.ruleLabel == "Paused")
         try require(paused.agents.first?.check == .paused)
-        try require(MenuStatus.running(paused).summary == "Capture needs attention")
+        try require(MenuStatus.running(paused).summary == "Capture incomplete")
         let cases: [(String, Any, MenuSnapshot.Agent.Check)] = [
             ("needs_update", true, .update),
             ("available", false, .unavailable), ("needs_repair", true, .repair),

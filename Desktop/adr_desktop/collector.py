@@ -12,6 +12,7 @@ from pathlib import Path
 
 from .config import command_prefix, utcnow
 from .storage.files import MAX_JSON_BYTES, atomic_json, strict_json
+from .store import HistoryFull
 
 SOURCE_LABELS = {
     "claude": "Claude Code",
@@ -24,7 +25,56 @@ SOURCE_LABELS = {
     "cline": "Cline",
     "warp": "Warp Terminal",
     "claude_desktop": "Claude Desktop",
+    "antigravity": "Google Antigravity",
 }
+
+# Only present fixed Sensor reason codes. Missing sources, age filters and an
+# incomplete trailing record are expected skips, not capture errors.
+CAPTURE_REASONS = {
+    "file_read_error": "Could not read a log file",
+    "file_stat_error": "Could not check a log file",
+    "record_decode_error": "Unreadable log record",
+    "record_shape_error": "Unexpected record structure",
+    "unsupported_record_type": "Unrecognized record type",
+    "unsupported_schema": "Unsupported log format",
+    "unsupported_content_block": "Unsupported content block",
+    "invalid_timestamp": "Invalid timestamp",
+    "session_build_error": "Could not assemble a session",
+    "database_error": "Could not read the agent’s database",
+    "parser_error": "Log parser failed",
+}
+
+
+class CollectionError(RuntimeError):
+    """A content-free message intended for the local UI."""
+
+
+def capture_warning(status):
+    """One explanation for the menu, Overview and settings. Counts are issues, not lost sessions."""
+    if status["phase"] not in ("partial", "error"):
+        return None
+    details = []
+    if status["phase"] == "partial":
+        for item in status["diagnostics"]:
+            if item.get("status") not in ("partial", "failed"):
+                continue
+            reasons = item.get("reasons", {})
+            problems = []
+            for code, description in CAPTURE_REASONS.items():
+                count = reasons.get(code)
+                if type(count) is int and count > 0:
+                    problems.append(f"{description} ({count})")
+            details.append({
+                "source": SOURCE_LABELS.get(item.get("source"), "ADR Sensor"),
+                "status": item["status"],
+                "reason": " · ".join(problems) or "No further diagnostic information",
+            })
+    return {
+        "title": "Capture failed" if status["phase"] == "error" else "Capture incomplete",
+        "details": details,
+        "message": status["error"],
+        "timestamp": status["last_scan"],
+    }
 
 
 def capture_worker(destination: Path, history_days: int) -> int:
@@ -97,6 +147,7 @@ class Collector:
             "last_success": None,
             "error": None,
             "diagnostics": [],
+            "warning": None,
             "new_snapshots": 0,
             "inventory_phase": "idle",
         }
@@ -107,11 +158,16 @@ class Collector:
 
     def status(self):
         with self.status_lock:
-            return {**self.state, "recording": self.store.settings()["recording"]}
+            recording = self.store.settings()["recording"]
+            warning = self.state["warning"] if recording else None
+            return {**self.state, "recording": recording, "warning": warning}
 
     def _set(self, **changes):
         with self.status_lock:
             self.state.update(changes)
+            # Don't lose the explanation when the user opens Insights during a retry.
+            if self.state["phase"] != "collecting":
+                self.state["warning"] = capture_warning(self.state)
 
     def _worker(self, arguments: list[str], timeout: int):
         process = subprocess.Popen(
@@ -128,7 +184,7 @@ class Collector:
         except subprocess.TimeoutExpired:
             process.kill()
             process.wait(timeout=5)
-            raise RuntimeError("Collection timed out; existing history was preserved") from None
+            raise CollectionError("Collection timed out; existing history was preserved") from None
         finally:
             with self.process_lock:
                 self.processes.discard(process)
@@ -144,7 +200,7 @@ class Collector:
     def scan(self):
         if not self.capture_lock.acquire(blocking=False):
             return
-        self._set(phase="collecting", error=None, last_scan=utcnow())
+        self._set(phase="collecting", error=None, diagnostics=[], last_scan=utcnow())
         try:
             staging = self.state_dir / "staging"
             staging.mkdir(exist_ok=True, mode=0o700)
@@ -162,27 +218,43 @@ class Collector:
                 )
                 result = strict_json((target / "result.json").read_bytes())
                 if code != 0 or not result.get("ok"):
-                    raise RuntimeError("Sensor capture failed; no existing data was removed")
+                    raise CollectionError("Sensor capture failed; no existing data was removed")
                 changed = 0
-                refused = 0
+                oversized = invalid = full = 0
                 with (target / "sessions.jsonl").open("rb") as handle:
                     while line := handle.readline(MAX_JSON_BYTES + 1):
+                        if not self.store.settings()["recording"] or self.stop_event.is_set():
+                            self._set(phase="paused")
+                            return
                         if len(line) > MAX_JSON_BYTES:
                             while line and not line.endswith(b"\n"):
                                 line = handle.readline(MAX_JSON_BYTES + 1)
-                            refused += 1
+                            oversized += 1
                             continue
-                        if not self.store.settings()["recording"] or self.stop_event.is_set():
-                            break
                         try:
-                            changed += int(self.store.ingest(strict_json(line)))
+                            session = strict_json(line)
+                            if not isinstance(session, dict):
+                                raise ValueError("Invalid session")
+                            changed += int(self.store.ingest(session))
+                        except HistoryFull:
+                            full += 1
                         except (ValueError, TypeError, RecursionError):
-                            refused += 1
+                            invalid += 1
+                skipped = []
+                for count, reason in (
+                    (oversized, "over the 8 MiB session limit"),
+                    (invalid, "invalid session data"),
+                    (full, "local history reached its 1 GiB limit"),
+                ):
+                    if count:
+                        skipped.append(f"{count} session{'s' if count != 1 else ''} skipped: {reason}.")
                 diagnostics = result.get("diagnostics", [])
-                partial = refused or any(item.get("status") in ("failed", "partial") for item in diagnostics)
+                partial = bool(skipped) or any(
+                    item.get("status") in ("failed", "partial") for item in diagnostics
+                )
                 self._set(
                     phase="partial" if partial else "ready",
-                    error=f"{refused} sessions exceeded limits or could not be stored" if refused else None,
+                    error=" ".join(skipped) or None,
                     diagnostics=diagnostics,
                     new_snapshots=changed,
                     last_success=utcnow(),
@@ -193,7 +265,7 @@ class Collector:
             else:
                 self._set(
                     phase="error",
-                    error=str(error) if isinstance(error, RuntimeError) else "Collection failed",
+                    error=str(error) if isinstance(error, CollectionError) else "Collection failed",
                 )
         finally:
             self.capture_lock.release()
@@ -225,7 +297,7 @@ class Collector:
             for process in tuple(self.processes):
                 if process.poll() is None:
                     process.terminate()
-        self._set(phase="paused")
+        self._set(phase="paused", error=None, diagnostics=[])
 
     def resume(self):
         self.store.setting("recording", True)

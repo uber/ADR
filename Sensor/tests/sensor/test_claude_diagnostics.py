@@ -161,6 +161,51 @@ def test_known_metadata_without_session_ids_and_expected_nontext_blocks_are_quie
     assert parser.get_diagnostics() == {}
 
 
+def test_request_snapshots_and_bookkeeping_do_not_duplicate_conversation(tmp_path):
+    call = {"type": "tool_use", "id": "call", "name": "Read", "input": {}}
+    metadata = [
+        {"type": "mode", "mode": "normal"},
+        {"type": "atis-latch", "atis": "synthetic"},
+        {"type": "tools-used", "tools": ["Read"]},
+        {"type": "cost-state", "modelUsage": {}, "totalCostUSD": 0.25},
+        {"type": "api-request-shape", "shapeHash": "shape", "shape": {}},
+        {"type": "api-request-blob", "hash": "system", "message": {"role": "system", "content": "not a turn"}},
+        {"type": "api-request-blob", "hash": "blob", "message": {"role": "assistant", "content": [call]}},
+        {"type": "api-request", "shapeHash": "shape", "tail": ["system", "blob"], "params": {}},
+    ]
+    records = [
+        _record("read once"),
+        _record([call], type="assistant"),
+        *[dict(item, sessionId="synthetic-session") for item in metadata],
+        _record([{"type": "tool_result", "tool_use_id": "call", "content": "done"}]),
+    ]
+    parser, entries = _parse(tmp_path, "\n".join(map(json.dumps, records)) + "\n")
+    assert len(entries) == 1
+    assert entries[0].session_context["event_count"] == len(records)
+    history = entries[0].chat_history
+    assert [message.role for message in history] == ["user", "assistant"]
+    assert history[0].content == "read once"
+    assert len(history[1].tools) == 1
+    assert history[1].tools[0].result == "done"
+    assert parser.get_diagnostics() == {}
+
+
+@pytest.mark.parametrize("record", [
+    {"type": "api-request-blob", "hash": "blob", "message": None},
+    {"type": "api-request", "shapeHash": "shape", "tail": [None], "params": {}},
+    {"type": "api-request-shape", "shapeHash": "shape", "shape": []},
+    {"type": "tools-used", "tools": "Read"},
+    {"type": "cost-state", "modelUsage": None},
+    {"type": "mode", "mode": []},
+    {"type": "atis-latch", "atis": None},
+])
+def test_malformed_request_metadata_is_reported(tmp_path, record):
+    records = [dict(record, sessionId="synthetic-session"), _record("still captured")]
+    parser, entries = _parse(tmp_path, "\n".join(map(json.dumps, records)) + "\n")
+    assert entries[0].chat_history[0].content == "still captured"
+    assert parser.get_diagnostics() == {"record_shape_error": 1}
+
+
 def test_unknown_kinds_use_fixed_labels_without_changing_known_content(tmp_path):
     records = [
         _record(type="future-envelope-" + CANARY),

@@ -37,7 +37,8 @@ struct MenuSnapshot: Equatable {
     let rulesEnabled: Bool
     let ruleCount: Int
     var recording: Bool
-    let captureIssue: Bool
+    let captureWarning: String?
+    var captureIssue: Bool { captureWarning != nil }
     let pending: Int
 
     init?(_ value: [String: Any]) {
@@ -53,8 +54,8 @@ struct MenuSnapshot: Equatable {
         rulesEnabled = enabled
         ruleCount = count
         self.recording = recording
-        let phase = collector["phase"] as? String
-        captureIssue = phase == "error" || phase == "partial"
+        let warning = collector["warning"] as? [String: Any]
+        captureWarning = recording ? warning?["title"] as? String : nil
         self.pending = pending
     }
 
@@ -83,7 +84,7 @@ enum MenuStatus: Equatable {
         case .running(let snapshot):
             if snapshot.pending == 1 { return "1 credential request pending" }
             if snapshot.pending > 1 { return "\(snapshot.pending) credential requests pending" }
-            if snapshot.captureIssue { return "Capture needs attention" }
+            if let warning = snapshot.captureWarning { return warning }
             return "Running locally"
         }
     }

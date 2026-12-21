@@ -44,6 +44,13 @@ _METADATA_RECORD_TYPES = frozenset(
         "permission-mode",
         "pr-link",
         "content-replacement",
+        "mode",
+        "atis-latch",
+        "tools-used",
+        "cost-state",
+        "api-request-shape",
+        "api-request-blob",
+        "api-request",
     }
 )
 _KNOWN_CONTENT_TYPES = frozenset(
@@ -224,6 +231,39 @@ class ClaudeParser(BaseParser):
         agent_id = obj.get("agentId")
         return agent_id if isinstance(agent_id, str) and agent_id else None
 
+    @staticmethod
+    def _valid_metadata_shape(record: Dict[str, Any]) -> bool:
+        """Validate bookkeeping envelopes without replaying API snapshots as chat turns."""
+        match record["type"]:
+            case "mode":
+                return isinstance(record.get("mode"), str)
+            case "atis-latch":
+                return isinstance(record.get("atis"), str)
+            case "tools-used":
+                tools = record.get("tools")
+                return isinstance(tools, list) and all(isinstance(tool, str) for tool in tools)
+            case "cost-state":
+                return isinstance(record.get("modelUsage"), dict)
+            case "api-request-shape":
+                return isinstance(record.get("shapeHash"), str) and isinstance(record.get("shape"), dict)
+            case "api-request-blob":
+                message = record.get("message")
+                return (
+                    isinstance(record.get("hash"), str)
+                    and isinstance(message, dict)
+                    and isinstance(message.get("role"), str)
+                    and isinstance(message.get("content"), (str, list))
+                )
+            case "api-request":
+                tail = record.get("tail")
+                return (
+                    isinstance(record.get("shapeHash"), str)
+                    and isinstance(record.get("params"), dict)
+                    and isinstance(tail, list)
+                    and all(isinstance(reference, str) for reference in tail)
+                )
+        return True
+
     def parse_jsonl_file(self, file_path: Path) -> List[AgentEvent]:
         """Parse a transcript without letting a malformed record discard its peers."""
         entries = []
@@ -238,6 +278,9 @@ class ClaudeParser(BaseParser):
                             continue
                         msg_type = obj.get("type")
                         is_metadata = isinstance(msg_type, str) and msg_type in _METADATA_RECORD_TYPES
+                        if is_metadata and not self._valid_metadata_shape(obj):
+                            self.record_diagnostic("record_shape_error")
+                            continue
                         if isinstance(msg_type, str) and msg_type not in ("user", "assistant") and not is_metadata:
                             self.record_diagnostic("unsupported_record_type")
                         session_id = obj.get("sessionId")

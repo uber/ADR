@@ -1430,6 +1430,36 @@ class TestCodexParser:
         }
         assert len(entries) == 3
 
+    def test_missing_catalog_rollouts_respect_lookback_and_newest_activity(self, tmp_path):
+        now = int(datetime.now(timezone.utc).timestamp())
+        old = now - 45 * 86400
+        self._write_rollout(tmp_path / "archived" / "present.jsonl", "present")
+        self._write_catalog(
+            tmp_path / "state_5.sqlite",
+            [
+                {"id": "present", "rollout_path": "archived/present.jsonl", "updated_at": old},
+                {"id": "stale", "rollout_path": "missing.jsonl", "updated_at": old, "updated_at_ms": old * 1000},
+                {"id": "recent", "rollout_path": "recent.jsonl", "updated_at": old, "updated_at_ms": now * 1000},
+                {"id": "undated", "rollout_path": "undated.jsonl"},
+                {"id": "invalid", "rollout_path": "invalid.jsonl", "updated_at": "bad"},
+            ],
+            timestamp_columns=("updated_at", "updated_at_ms"),
+        )
+        parser = self._parser_for_home(tmp_path)
+        assert [entry.session_id for entry in parser.parse_all()] == ["codex_present"]
+        assert parser.get_diagnostics() == {"file_age_skipped": 1, "file_stat_error": 3, "invalid_timestamp": 1}
+
+        unlimited = self._parser_for_home(tmp_path, max_age_days=0)
+        unlimited.parse_all()
+        assert unlimited.get_diagnostics() == {"file_stat_error": 4, "invalid_timestamp": 1}
+
+    def test_stale_catalog_timestamp_does_not_hide_permission_failure(self, tmp_path):
+        parser = self._parser_for_home(tmp_path)
+        old = datetime.now(timezone.utc) - timedelta(days=45)
+        with patch.object(Path, "stat", side_effect=PermissionError("not readable")):
+            parser._add_rollout_candidate({}, tmp_path / "inaccessible.jsonl", old)
+        assert parser.get_diagnostics() == {"file_stat_error": 1}
+
     def test_catalog_rejects_incompatible_schemas_and_non_jsonl_files(self, tmp_path):
         codex_home = tmp_path / "codex-home"
         valid_rollout = codex_home / "archived" / "valid.jsonl"
