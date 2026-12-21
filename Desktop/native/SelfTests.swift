@@ -107,18 +107,41 @@ enum NativeSelfTests {
         try require(!channel.accepts(version: "21", url: url, current: 22))
         try require(!channel.accepts(version: "22", url: url, current: 20))
         try require(!channel.accepts(version: "21", url: URL(string: "https://example.org/app.zip"), current: 20))
-        let idle: [String: Any] = ["running": true, "pending": 0, "update_idle": true,
+        let idle: [String: Any] = ["running": true, "pending": 0, "update_idle": true, "update_safe": true,
                                    "collector": ["phase": "idle", "inventory_phase": "idle"]]
         try require(ADRUpdates.safeToRestart(idle, idle: 300))
         try require(!ADRUpdates.safeToRestart(idle, idle: 299))
         try require(!ADRUpdates.safeToRestart(idle, idle: .infinity))
         try require(!ADRUpdates.safeToRestart([:], idle: 600))
-        for (field, value) in [("pending", 1 as Any), ("update_idle", false),
-                               ("collector", ["phase": "collecting", "inventory_phase": "idle"])] as [(String, Any)] {
+        var recent = idle
+        recent["update_idle"] = false
+        try require(!ADRUpdates.safeToRestart(recent, idle: 600))
+        try require(ADRUpdates.restartBlocker(recent) == nil)
+        recent.removeValue(forKey: "update_safe")
+        try require(ADRUpdates.restartBlocker(recent) != nil)
+        for (field, value) in [("pending", 1 as Any), ("update_safe", false), ("running", false),
+                               ("collector", ["phase": "collecting", "inventory_phase": "idle"]),
+                               ("collector", ["phase": "idle", "inventory_phase": "scanning"]),
+                               ("collector", ["phase": "unknown", "inventory_phase": "idle"])] as [(String, Any)] {
             var busy = idle
             busy[field] = value
             try require(!ADRUpdates.safeToRestart(busy, idle: 600))
+            try require(ADRUpdates.restartBlocker(busy) != nil)
         }
+        let click = Date()
+        var request = RestartRequest(build: "23", clicked: click, queued: nil)
+        let poll = click.addingTimeInterval(3)
+        try require(request.decision(nil, pollStarted: poll, now: poll) == .wait)
+        try require(request.decision(nil, pollStarted: poll, now: click.addingTimeInterval(151)) == .cancel)
+        request.queued = click.addingTimeInterval(1)
+        try require(request.decision("23", pollStarted: poll, now: poll) == .proceed)
+        try require(request.decision("24", pollStarted: poll, now: poll) == .cancel)
+        try require(request.decision(nil, pollStarted: poll, now: poll) == .cancel)
+        try require(request.decision("23", pollStarted: click, now: poll) == .wait)
+        try require(request.decision("23", pollStarted: poll, now: click.addingTimeInterval(14)) == .cancel)
+        let staged = MenuUpdate(["ready": "23", "install_build": "23", "busy": true])
+        try require(staged.ready && staged.build == "23" && !staged.canCheck)
+        try require(MenuUpdate(["busy": true, "ready": "23"]).build == nil)
     }
 
     private static func previewPolicy() throws {

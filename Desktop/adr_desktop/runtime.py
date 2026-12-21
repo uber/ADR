@@ -471,6 +471,11 @@ class Runtime:
             hook["health"] = passive_health(
                 hook, enabled=self.policy["enabled"], receipt=receipt or {}, now=now,
             )
+        # A user-requested restart may skip recent activity, never work in progress.
+        update_safe = (
+            not self.hook_approvals.pending and not self.read_test.run and not self.reviews.active
+            and not self.enrollment_lock.locked() and not self.vault_migration_lock.locked()
+        )
         return {
             "version": __version__,
             "build": self.build,
@@ -494,11 +499,8 @@ class Runtime:
             "threats": self.threats.summary(),
             "reviews": self.reviews.summary(),
             "hooks": list(connections.values()),
-            "update_idle": (
-                not self.hook_approvals.pending and not self.read_test.run and not self.reviews.active
-                and not self.enrollment_lock.locked() and not self.vault_migration_lock.locked()
-                and not self.store.hooks_active(time.time() - 300)
-            ),
+            "update_safe": update_safe,
+            "update_idle": update_safe and not self.store.hooks_active(time.time() - 300),
             "vault_available": self.native.connected,
             "prompt_blocks": self.store.one("SELECT count(*) AS n FROM prompt_blocks")["n"],
             "pending": self.store.one("SELECT count(*) AS n FROM broker_requests WHERE state='pending'")["n"],

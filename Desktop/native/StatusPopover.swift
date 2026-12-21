@@ -4,16 +4,29 @@ enum MenuAction {
     enum Page: String {
         case insights = "/", settings = "/settings", protection = "/protection", vault = "/credentials"
     }
-    case open(Page), capture(Bool), checkUpdates, restart, quit, dismiss
+    case open(Page), capture(Bool), checkUpdates, installUpdate(String), restart, quit, dismiss
+}
+
+struct MenuUpdate: Equatable {
+    let canCheck: Bool
+    let build: String?
+    let ready: Bool
+    let notice: String?
+
+    init(_ value: [String: Any]) {
+        canCheck = value["can_check"] as? Bool == true
+        build = value["install_build"] as? String
+        ready = value["ready"] != nil
+        let showMessage = build == nil && (value["busy"] as? Bool == true || value["last_check"] != nil)
+        notice = value["issue"] as? String ?? (showMessage ? value["message"] as? String : nil)
+    }
 }
 
 final class MenuModel: ObservableObject {
     enum CaptureChange { case idle, updating, failed }
     @Published var status: MenuStatus = .starting
     @Published var captureChange: CaptureChange = .idle
-    @Published var updatesAvailable = false
-    @Published var readyBuild: String?
-    @Published var previewNotice: String?
+    @Published var update = MenuUpdate([:])
 }
 
 struct StatusPopover: View {
@@ -35,10 +48,19 @@ struct StatusPopover: View {
                 Divider()
                 agents(snapshot.agents)
                 controls(snapshot)
-                if let build = model.readyBuild {
-                    Label("Build \(build) ready · Restarts when idle", systemImage: "arrow.down.circle")
-                        .font(.callout).foregroundColor(accent)
-                } else if let notice = model.previewNotice {
+                if let build = model.update.build {
+                    HStack {
+                        Label(model.update.ready ? "Build \(build) ready" : "Build \(build) available",
+                              systemImage: "arrow.down.circle").font(.callout).foregroundColor(accent)
+                        Spacer(minLength: 0)
+                        Button("Update & Restart") { perform(.installUpdate(build)) }
+                            .buttonStyle(.borderedProminent).tint(evergreen)
+                            .help("Install build \(build) and restart ADR now, without waiting for idle.")
+                    }
+                    if let issue = model.update.notice {
+                        Text(issue).font(.caption).foregroundColor(warning)
+                    }
+                } else if let notice = model.update.notice {
                     Button { perform(.open(.settings)) } label: {
                         Label(notice, systemImage: "arrow.down.circle").font(.callout)
                     }.buttonStyle(.link)
@@ -101,10 +123,12 @@ struct StatusPopover: View {
                     Text("ADR Desktop · Build \(build)")
                     Divider()
                 }
-                if model.updatesAvailable && model.readyBuild == nil {
+                if case .running = model.status, let build = model.update.build {
+                    Button("Update & Restart ADR") { perform(.installUpdate(build)) }
+                } else if model.update.canCheck {
                     Button("Check for Updates…") { perform(.checkUpdates) }
                 }
-                Button("Restart local service") { perform(.restart) }
+                Button("Restart local service only") { perform(.restart) }
                 Divider()
                 Button("Quit ADR") { perform(.quit) }.keyboardShortcut("q")
             } label: {

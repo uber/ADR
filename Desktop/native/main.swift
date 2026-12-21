@@ -94,7 +94,7 @@ final class LineFramer: @unchecked Sendable {
         popover.contentViewController = host
         popover.behavior = .transient
         updates.start()
-        menuModel.updatesAvailable = updates.status["available"] as? Bool == true
+        syncUpdateMenu()
         launchCore()
         timer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.refreshStatus() }
@@ -115,22 +115,30 @@ final class LineFramer: @unchecked Sendable {
     }
 
     private func performMenuAction(_ action: MenuAction) {
-        if case .capture(let enabled) = action {
-            setCapture(enabled)
-            return
-        }
-        popover.performClose(nil)
         switch action {
-        case .open(let page): openPage(page)
+        case .capture(let enabled): setCapture(enabled)
+        case .installUpdate(let build):
+            // Keep progress or a blocker visible until the app actually relaunches.
+            _ = updates.requestInstall(build)
+            syncUpdateMenu()
+        case .open(let page):
+            popover.performClose(nil)
+            openPage(page)
         case .checkUpdates:
-            if updates.check(), let notice = updates.previewNotice {
-                menuModel.previewNotice = notice
-                togglePopover()
-            }
-        case .restart: restartService()
+            updates.check()
+            syncUpdateMenu()
+            if menuModel.update.notice == nil { popover.performClose(nil) }
+        case .restart:
+            popover.performClose(nil)
+            restartService()
         case .quit: quitApp()
-        case .dismiss, .capture: break
+        case .dismiss: popover.performClose(nil)
         }
+    }
+
+    private func syncUpdateMenu() {
+        let update = MenuUpdate(updates.status)
+        if menuModel.update != update { menuModel.update = update }
     }
 
     private func updateMenu(_ status: MenuStatus) {
@@ -141,6 +149,7 @@ final class LineFramer: @unchecked Sendable {
 
     private func resetMenu(_ status: MenuStatus) {
         statusRequest = nil
+        updates.cancelRestart()
         menuModel.captureChange = .idle
         updateMenu(status)
     }
@@ -417,6 +426,10 @@ final class LineFramer: @unchecked Sendable {
             reply(.success(updates.configure(arguments) ? updates.status : ["accepted": false]))
         case "update_check":
             reply(.success(["accepted": updates.check()]))
+        case "update_install":
+            let build = arguments["build"] as? String ?? ""
+            reply(.success(["accepted": arguments.count == 1 && updates.requestInstall(build)]))
+            syncUpdateMenu()
         case "review_idle_status":
             let idle = CGEventSource.secondsSinceLastEventType(
                 .combinedSessionState, eventType: CGEventType(rawValue: UInt32.max)!
@@ -505,22 +518,19 @@ final class LineFramer: @unchecked Sendable {
     private func refreshStatus() {
         guard port != 0, statusRequest == nil, menuModel.captureChange != .updating else { return }
         let request = UUID()
+        let started = Date()
         statusRequest = request
         local("/api/status") { [weak self] value in
             guard let self, self.statusRequest == request else { return }
             self.statusRequest = nil
             guard let value, let snapshot = MenuSnapshot(value) else {
+                self.updates.cancelRestart()
                 self.updateMenu(.reconnecting); return
             }
             self.updateMenu(.running(snapshot))
-            if self.menuModel.readyBuild != self.updates.readyBuild {
-                self.menuModel.readyBuild = self.updates.readyBuild
-            }
-            if self.menuModel.previewNotice != self.updates.previewNotice {
-                self.menuModel.previewNotice = self.updates.previewNotice
-            }
-            self.updates.installIfIdle(value, nativeBusy: self.nativeRequests > 0 || self.popover.isShown,
-                                       replace: self.replacePreview)
+            self.updates.poll(value, started: started, nativeBusy: self.nativeRequests > 0,
+                              popoverOpen: self.popover.isShown, replace: self.replacePreview)
+            self.syncUpdateMenu()
         }
     }
 

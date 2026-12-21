@@ -41,23 +41,48 @@ def test_update_preferences_and_checks_are_owner_only(client, runtime, owner, mo
     assert client.get(path, headers=owner).json() == {"available": False}
 
 
-def test_automatic_restart_waits_for_work(client, runtime, owner):
-    def idle():
-        return client.get("/api/status", headers=owner).json()["update_idle"]
+def test_install_only_forwards_the_expected_build_from_the_owner(client, runtime, owner, monkeypatch):
+    path = "/api/native/updates/install"
+    calls = []
 
-    assert idle()
+    def native(operation, arguments):
+        calls.append((operation, arguments))
+        return {"accepted": arguments == {"build": "23"} and len(calls) == 1}
+
+    monkeypatch.setattr(runtime.native, "call", native)
+    body = {"build": "23"}
+    assert client.post(path, json=body).status_code == 401
+    for invalid in ({}, {**body, "path": "/tmp/ADR.app"}, {**body, "url": "https://example.org/"},
+                    *({"build": val} for val in (23, True, "", "0", "01", "-1", "23\n", "1" * 20))):
+        assert client.post(path, json=invalid, headers=owner).status_code == 422
+    assert not calls
+    assert client.post(path, json=body, headers=owner).json() == {"accepted": True}
+    assert calls == [("update_install", body)]
+    assert client.post(path, json=body, headers=owner).status_code == 409
+    assert client.post(path, json={"build": "22"}, headers=owner).status_code == 409
+    runtime.native.connected = False
+    assert client.post(path, json=body, headers=owner).status_code == 409
+    assert len(calls) == 3
+
+
+def test_only_explicit_restart_may_skip_recent_activity(client, runtime, owner):
+    def readiness():
+        status = client.get("/api/status", headers=owner).json()
+        return status["update_safe"], status["update_idle"]
+
+    assert readiness() == (True, True)
     ticket, _ = runtime.hook_approvals.acquire(time.monotonic() + 30)
-    assert not idle()
+    assert readiness() == (False, False)
     runtime.hook_approvals.release(ticket)
     with runtime.enrollment_lock:
-        assert not idle()
+        assert readiness() == (False, False)
     with runtime.vault_migration_lock:
-        assert not idle()
-    assert idle()
+        assert readiness() == (False, False)
+    assert readiness() == (True, True)
     event = {"harness": "claude", "decision": "pass", "reason": "synthetic", "tool": "Read"}
     headers = {"Authorization": "Bearer " + runtime.hook_token}
     assert client.post("/api/hooks/events", headers=headers, json=event).status_code == 200
-    assert not idle()
+    assert readiness() == (True, False)
 
 
 def test_signed_distribution_only_and_arch_binding():

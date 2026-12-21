@@ -6,6 +6,20 @@
 provider needs `gh`, a GitHub login, a repository token, a QA agent or a DevPod on the Mac.
 Local source builds without an update provider remain manual.
 
+When a build is offered, click **Update & Restart** in the ADR menu bar popover
+or in **Setup & settings → Updates**. This installs the displayed build and
+relaunches ADR, not macOS. For a preview that hasn't downloaded yet, the same
+click downloads and verifies it first. This does not change your update mode.
+Reopen Insights from the menu bar after the restart. Confirm the running build
+in the **…** menu or under **Updates**.
+
+An explicit restart skips the five-minute device and recent hook inactivity
+timers. ADR still checks for active work and pending approvals before installing.
+If blocked, finish the task and click again. **Restart local service only**
+restarts the background process, not the app, and never applies an update.
+Previews 22 and 23 lack the button: leave ADR running with the menu closed
+until idle or use the [manual update instructions](CI.md#updating-a-community-preview).
+
 ## Developer Preview
 
 CI previews use GitHub's public HTTPS endpoints, not Sparkle. Install a CI preview

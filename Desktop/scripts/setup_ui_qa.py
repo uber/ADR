@@ -40,6 +40,12 @@ class SetupNative(SyntheticNative):
             return self.updates
         if operation == "update_check":
             return {"accepted": True}
+        if operation == "update_install":
+            if arguments != {"build": self.updates.get("install_build")}:
+                return {"accepted": False}
+            self.updates.pop("install_build")
+            self.updates.update(busy=True, can_check=False, message="Preparing to restart ADR…")
+            return {"accepted": True}
         return super().call(operation, arguments, timeout)
 
 
@@ -414,12 +420,22 @@ def check_update_preferences(page, runtime, shots):
     with page.expect_response("**/api/native/updates/check"):
         page.get_by_role("button", name="Check now", exact=True).click()
     assert runtime.native.calls.count("update_check") == 1
-    runtime.native.updates.update(provider="github", mode="manual", has_update=True,
+    runtime.native.updates.update(provider="github", mode="manual", has_update=True, install_build="42",
                                   message="Preview build 42 available")
     expect(page.get_by_text("Preview build 42 available")).to_be_visible(timeout=10000)
     expect(page.get_by_role("link", name="View public preview")).to_have_attribute(
         "href", "https://github.com/uber/ADR/releases/tag/desktop-preview",
     )
+    install = page.get_by_role("button", name="Update & Restart", exact=True)
+    with page.expect_response("**/api/native/updates/install") as response:
+        install.click()
+    assert response.value.ok and response.value.request.post_data_json == {"build": "42"}
+    assert runtime.native.updates["mode"] == "manual"
+    expect(install).to_have_count(0, timeout=10000)
+    runtime.native.updates.update(busy=False, ready="42", install_build="42",
+                                  issue="Resolve pending approvals, then try again.")
+    expect(page.get_by_text("Resolve pending approvals, then try again.")).to_be_visible(timeout=10000)
+    expect(install).to_be_enabled()
     button.click()
     expect(modal.get_by_label("Release channel").locator("option")).to_have_count(1)
     expect(modal).to_contain_text("without GitHub sign-in")
@@ -428,6 +444,15 @@ def check_update_preferences(page, runtime, shots):
     modal.get_by_role("button", name="Save preferences").click()
     expect(modal).to_have_count(0)
     assert runtime.native.updates["mode"] == "automatic"
+    runtime.native.updates.pop("issue")
+    expect(page.get_by_text("after five idle minutes", exact=False)).to_be_visible(timeout=10000)
+    install.scroll_into_view_if_needed()
+    page.screenshot(path=str(shots / "update-and-restart.png"))
+    with page.expect_response("**/api/native/updates/install") as response:
+        install.click()
+    assert response.value.ok and runtime.native.calls.count("update_install") == 2
+    assert runtime.native.calls.count("update_check") == 1
+    expect(install).to_have_count(0, timeout=10000)
 
 
 def check_layout(page, shots):

@@ -75,6 +75,10 @@ class UpdatePreferences(Input):
     mode: Literal["manual", "notify", "automatic"]
 
 
+class UpdateInstall(Input):
+    build: str = Field(pattern=r"^[1-9][0-9]{0,18}$")
+
+
 class Credential(Input):
     name: str = Field(min_length=1, max_length=80)
     origin: str = Field(max_length=512)
@@ -1294,6 +1298,14 @@ def create_app(runtime) -> FastAPI:
     def check_updates(_body: Input):
         if runtime.native.call("update_check").get("accepted") is not True:
             raise HTTPException(409, "Updater unavailable or already checking. Try again later.")
+        return {"accepted": True}
+
+    @app.post("/api/native/updates/install", dependencies=[Depends(require_owner)])
+    def install_update(body: UpdateInstall):
+        if not runtime.native.connected or runtime.native.call(
+            "update_install", body.model_dump(),
+        ).get("accepted") is not True:
+            raise HTTPException(409, "This update is no longer available or ADR is busy. Check again.")
         return {"accepted": True}
 
     @app.post("/api/native/login", dependencies=[Depends(require_owner)])

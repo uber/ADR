@@ -2701,20 +2701,40 @@ function updateSettings(updates) {
           "Automatic mode trusts the ADR repository and GitHub Actions, verifies the CI digest and restarts ADR after five idle minutes. macOS may require approval." :
           "Automatic mode installs signed updates on quit or restarts ADR after five idle minutes when no approvals or active work are detected."));
       if (github && !updates.can_install) fields.append(el("p", { class: "small muted" },
-        "For automatic installation, put ADR.app in a writable folder inside your home directory, such as ~/Applications."));
+        "To install updates, put ADR.app in a writable folder inside your home directory, such as ~/Applications."));
     }, "Save preferences", async data => {
       await api("/native/updates", { method: "POST", body: Object.fromEntries(data) });
       notice("Update preferences saved");
     });
   }
-  const section = settingsDisclosure("updates", "Updates", version,
+  const build = updates.install_build;
+  const headline = updates.ready && build ? `Build ${build} ready to install` :
+    updates.message || (updates.busy ? "Update in progress" : "Check for updates");
+  const hint = updates.issue || (build ? (updates.ready && updates.mode === "automatic" ?
+    "ADR will restart after five idle minutes, or you can restart it now." :
+    "ADR will verify the update and restart. Your update preferences won’t change.") :
+    `Last check: ${time(updates.last_check)}`);
+  const progress = el("div", { role: "status" }, el("strong", {}, headline), el("p", { class: "small muted" }, hint));
+  async function install(event) {
+    const control = event.currentTarget;
+    control.disabled = true;
+    try {
+      await api("/native/updates/install", { method: "POST", body: { build } });
+      progress.replaceChildren(el("strong", {}, `Preparing build ${build}…`),
+        el("p", { class: "small muted" }, "After ADR restarts, reopen Insights from the menu bar."));
+      section.dataset.updateStatus = "";
+    } catch (error) {
+      notice(error.message, true);
+      control.disabled = false;
+    }
+  }
+  const section = settingsDisclosure("updates", "Updates", build ? `${version} · Build ${build} available` : version,
     el("div", { class: "setting-row" },
       el("div", {}, el("strong", {}, channels[updates.channel]), el("p", { class: "small muted" }, modes[updates.mode])),
       button("Update preferences", preferences, { disabled: updates.busy })),
     el("div", { class: "setting-row" },
-      el("div", {}, el("strong", {}, updates.ready ? `Build ${updates.ready} ready to install` :
-        updates.message || (updates.busy ? "Update in progress" : "Check for updates")),
-      el("p", { class: "small muted" }, `Last check: ${time(updates.last_check)}`)),
+      progress,
+      build ? button("Update & Restart", install, { variant: "primary", symbol: updates.ready ? "refresh" : "download" }) :
       button("Check now", async event => {
         const control = event.currentTarget;
         control.disabled = true;

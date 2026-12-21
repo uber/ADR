@@ -128,6 +128,7 @@ private final class PreviewTransport: NSObject, URLSessionTaskDelegate {
     private var candidate: PreviewTransport.Staged?
     private var available: PreviewBuild?
     private var installing = false
+    private let moveHint = "Move ADR.app to a writable folder in your home directory"
     private var canInstall: Bool {
         let directory = app.deletingLastPathComponent()
         return getuid() != 0 && app.lastPathComponent == "ADR.app" && app.resolvingSymlinksInPath().path == app.path
@@ -145,13 +146,17 @@ private final class PreviewTransport: NSObject, URLSessionTaskDelegate {
     }
 
     var readyBuild: String? { candidate == nil ? nil : available.map { String($0.number) } }
-    var notice: String? { (busy || lastCheck != nil) && candidate == nil ? message : nil }
+    var automatic: Bool { mode == .automatic }
     var status: [String: Any] {
         var value: [String: Any] = ["available": true, "provider": "github", "channel": "preview",
             "mode": mode.rawValue, "can_install": canInstall, "can_check": !busy && candidate == nil,
             "busy": busy, "message": message, "has_update": available != nil]
         if let lastCheck { value["last_check"] = ISO8601DateFormatter().string(from: lastCheck) }
         if let readyBuild { value["ready"] = readyBuild }
+        if let available, !busy {
+            if canInstall { value["install_build"] = String(available.number) }
+            else { value["message"] = moveHint }
+        }
         return value
     }
 
@@ -175,11 +180,10 @@ private final class PreviewTransport: NSObject, URLSessionTaskDelegate {
                     message = "Up to date"; return
                 }
                 available = build
-                guard mode == .automatic else { message = "Preview build \(build.number) available"; return }
-                guard canInstall else { message = "Move ADR.app to a writable folder in your home directory"; return }
-                message = "Downloading preview build \(build.number)…"
-                candidate = try await PreviewTransport.stage(build, beside: app)
-                message = "Build \(build.number) ready"
+                guard canInstall else { message = moveHint; return }
+                guard automatic else { message = "Preview build \(build.number) available"; return }
+                message = "Downloading and verifying build \(build.number)…"
+                await stage(build)
             } catch PreviewBuild.Issue.unavailable { message = "No public Desktop Preview yet" }
             catch PreviewBuild.Issue.mismatch { message = "Preview verification failed. Nothing installed." }
             catch { message = "Could not fetch the preview. Try again later." }
@@ -187,17 +191,41 @@ private final class PreviewTransport: NSObject, URLSessionTaskDelegate {
         return true
     }
 
-    func tick(_ value: [String: Any], nativeBusy: Bool, replace: (URL, URL) -> Void) {
-        guard !busy else { return }
-        if mode != .manual && candidate == nil && Date().timeIntervalSince(lastCheck ?? .distantPast) >= 3600 {
-            _ = check(); return
+    private func stage(_ build: PreviewBuild) async {
+        do {
+            candidate = try await PreviewTransport.stage(build, beside: app)
+            message = "Build \(build.number) ready"
+        } catch {
+            // The rolling asset may have changed since discovery. Require a fresh check.
+            available = nil
+            message = "Could not download or verify the preview. Nothing installed. Check again."
         }
-        guard mode == .automatic, let candidate, let available, canInstall, !nativeBusy,
-              NSApp.modalWindow == nil else { return }
-        let idle = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: UInt32.max)!)
-        guard ADRUpdates.safeToRestart(value, idle: idle) else { return }
+    }
+
+    func download(_ expected: String, completion: @escaping (Bool) -> Void) -> Bool {
+        guard !busy, candidate == nil, canInstall, let available, String(available.number) == expected else {
+            return false
+        }
+        busy = true
+        message = "Downloading and verifying build \(expected)…"
+        Task {
+            await stage(available)
+            busy = false
+            completion(candidate != nil)
+        }
+        return true
+    }
+
+    func checkIfDue() {
+        if mode != .manual && Date().timeIntervalSince(lastCheck ?? .distantPast) >= 3600 {
+            _ = check()
+        }
+    }
+
+    func install(replace: (URL, URL) -> Void) {
+        guard !busy, let candidate, let available else { return }
         // Verify again at handoff: the Mac may have been busy for hours.
-        guard let disk = NSDictionary(contentsOf: app.appendingPathComponent("Contents/Info.plist")),
+        guard canInstall, let disk = NSDictionary(contentsOf: app.appendingPathComponent("Contents/Info.plist")),
               disk["CFBundleVersion"] as? String == String(current),
               disk["CFBundleIdentifier"] as? String == "org.adr.Desktop",
               (try? PreviewTransport.validate(candidate.app, build: available)) == candidate.seal else {
@@ -210,8 +238,10 @@ private final class PreviewTransport: NSObject, URLSessionTaskDelegate {
     func failed() {
         busy = false; installing = false; candidate = nil; available = nil
         message = "Could not install the preview. Check your installation and macOS permissions."
-        mode = .manual
-        UserDefaults.standard.set(mode.rawValue, forKey: "ADRPreviewMode")
+        if automatic {
+            mode = .manual
+            UserDefaults.standard.set(mode.rawValue, forKey: "ADRPreviewMode")
+        }
     }
 
     func close() {

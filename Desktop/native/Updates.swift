@@ -1,10 +1,9 @@
-import Foundation
-#if ADR_SPARKLE
 import AppKit
+#if ADR_SPARKLE
 import Sparkle
 #endif
 
-// The core may request a check or select an enum, never supply a URL, signing key or installer.
+// The core may select a known build, never supply a URL, signing key or installer.
 enum UpdateChannel: String {
     case stable, preview
 
@@ -28,18 +27,35 @@ enum UpdateChannel: String {
 
 enum UpdateMode: String { case manual, notify, automatic }
 
+// Only a fresh poll after staging may consume a click. Leave time for the native
+// bridge to reply, and don't carry an idle override across sleep or a service outage.
+struct RestartRequest {
+    let build: String
+    let clicked: Date
+    var queued: Date?
+
+    enum Decision { case wait, cancel, proceed }
+
+    func decision(_ ready: String?, pollStarted: Date, now: Date) -> Decision {
+        guard now >= pollStarted, (0.0...150.0).contains(now.timeIntervalSince(clicked)) else { return .cancel }
+        guard let queued else { return .wait } // Still downloading.
+        guard ready == build, (0.0...12.0).contains(now.timeIntervalSince(queued)) else { return .cancel }
+        return pollStarted.timeIntervalSince(queued) < 0.5 ? .wait : .proceed
+    }
+}
+
 @MainActor final class ADRUpdates: NSObject {
+    private var request: RestartRequest?
+    private var issue: String?
     #if ADR_SPARKLE
     private(set) var readyBuild: String?
-    var previewNotice: String? { nil }
     private var controller: SPUStandardUpdaterController?
     private var install: (() -> Void)?
     private var channel = UpdateChannel(rawValue: UserDefaults.standard.string(forKey: "ADRUpdateChannel") ?? "") ?? .stable
     private let build = Int(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "") ?? 0
     #else
     private let preview = GitHubPreview()
-    var readyBuild: String? { preview?.readyBuild }
-    var previewNotice: String? { preview?.notice }
+    private var readyBuild: String? { preview?.readyBuild }
     #endif
 
     func start() {
@@ -53,6 +69,18 @@ enum UpdateMode: String { case manual, notify, automatic }
     }
 
     var status: [String: Any] {
+        var result = providerStatus
+        if request != nil {
+            result.removeValue(forKey: "install_build")
+            result["can_check"] = false
+            result["busy"] = true
+            if request?.queued != nil { result["message"] = "Preparing to restart ADR…" }
+        }
+        if let issue { result["issue"] = issue }
+        return result
+    }
+
+    private var providerStatus: [String: Any] {
         #if ADR_SPARKLE
         if let updater = controller?.updater {
             let mode: UpdateMode = !updater.automaticallyChecksForUpdates ? .manual :
@@ -61,7 +89,11 @@ enum UpdateMode: String { case manual, notify, automatic }
                 "channel": channel.rawValue, "can_check": updater.canCheckForUpdates,
                 "busy": updater.sessionInProgress, "can_install": updater.allowsAutomaticUpdates]
             if let date = updater.lastUpdateCheckDate { result["last_check"] = ISO8601DateFormatter().string(from: date) }
-            if let readyBuild { result["ready"] = readyBuild }
+            if let readyBuild, install != nil {
+                result["ready"] = readyBuild
+                result["install_build"] = readyBuild
+                result["can_check"] = false
+            }
             return result
         }
         return ["available": false]
@@ -71,6 +103,8 @@ enum UpdateMode: String { case manual, notify, automatic }
     }
 
     func configure(_ arguments: [String: Any]) -> Bool {
+        guard request == nil else { return false }
+        issue = nil
         #if ADR_SPARKLE
         guard let updater = controller?.updater, !updater.sessionInProgress, install == nil,
               let name = arguments["channel"] as? String, let selected = UpdateChannel(rawValue: name),
@@ -89,8 +123,10 @@ enum UpdateMode: String { case manual, notify, automatic }
     }
 
     @discardableResult func check() -> Bool {
+        guard request == nil else { return false }
+        issue = nil
         #if ADR_SPARKLE
-        guard let controller, controller.updater.canCheckForUpdates else { return false }
+        guard install == nil, let controller, controller.updater.canCheckForUpdates else { return false }
         controller.checkForUpdates(nil)
         return true
         #else
@@ -98,19 +134,62 @@ enum UpdateMode: String { case manual, notify, automatic }
         #endif
     }
 
-    // Called only on a fresh, successful status poll. Distribution builds never use
-    // the CI provider, including on Sparkle startup or configuration errors.
-    func installIfIdle(_ value: [String: Any], nativeBusy: Bool, replace: (URL, URL) -> Void) {
+    func requestInstall(_ build: String) -> Bool {
+        guard request == nil, providerStatus["install_build"] as? String == build else { return false }
+        issue = nil
+        let now = Date()
+        request = RestartRequest(build: build, clicked: now, queued: readyBuild == nil ? nil : now)
+        #if !ADR_SPARKLE
+        if readyBuild == nil {
+            let accepted = preview?.download(build) { [weak self] staged in
+                if staged { self?.request?.queued = Date() }
+                else { self?.request = nil }
+            }
+            guard accepted == true else { request = nil; return false }
+        }
+        #endif
+        return true
+    }
+
+    func cancelRestart() {
+        if request != nil {
+            request = nil
+            issue = "Couldn’t confirm ADR is ready. Try again."
+        }
+    }
+
+    func poll(_ value: [String: Any], started: Date, nativeBusy: Bool, popoverOpen: Bool,
+              replace: (URL, URL) -> Void) {
+        #if !ADR_SPARKLE
+        preview?.checkIfDue()
+        #endif
+        let busy = nativeBusy || NSApp.modalWindow != nil
+        if let request {
+            switch request.decision(readyBuild, pollStarted: started, now: Date()) {
+            case .wait: return
+            case .cancel: cancelRestart(); return
+            case .proceed: self.request = nil
+            }
+            issue = busy ? "Finish the open ADR task, then try again." : Self.restartBlocker(value)
+            guard issue == nil else { return }
+        } else {
+            guard readyBuild != nil, !busy, !popoverOpen else { return }
+            #if ADR_SPARKLE
+            guard let updater = controller?.updater, updater.automaticallyChecksForUpdates,
+                  updater.automaticallyDownloadsUpdates else { return }
+            #else
+            guard preview?.automatic == true else { return }
+            #endif
+            let idle = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: UInt32.max)!)
+            guard Self.safeToRestart(value, idle: idle) else { return }
+        }
         #if ADR_SPARKLE
-        guard let install, let updater = controller?.updater, updater.automaticallyChecksForUpdates,
-              updater.automaticallyDownloadsUpdates, !nativeBusy, NSApp.modalWindow == nil else { return }
-        let idle = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: UInt32.max)!)
-        guard Self.safeToRestart(value, idle: idle) else { return }
+        guard let install else { return }
         self.install = nil
         readyBuild = nil
         install()
         #else
-        preview?.tick(value, nativeBusy: nativeBusy, replace: replace)
+        preview?.install(replace: replace)
         #endif
     }
 
@@ -127,12 +206,20 @@ enum UpdateMode: String { case manual, notify, automatic }
     }
 
     nonisolated static func safeToRestart(_ value: [String: Any], idle: Double) -> Bool {
-        guard idle.isFinite, idle >= 300, value["running"] as? Bool == true,
-              value["update_idle"] as? Bool == true, value["pending"] as? Int == 0,
+        idle.isFinite && idle >= 300 && value["update_idle"] as? Bool == true && restartBlocker(value) == nil
+    }
+
+    nonisolated static func restartBlocker(_ value: [String: Any]) -> String? {
+        guard value["running"] as? Bool == true, let pending = value["pending"] as? Int,
+              let safe = value["update_safe"] as? Bool,
               let collector = value["collector"] as? [String: Any],
               let phase = collector["phase"] as? String, let inventory = collector["inventory_phase"] as? String
-        else { return false }
-        return phase != "collecting" && inventory != "scanning"
+        else { return "Couldn’t confirm ADR is ready. Try again." }
+        guard pending == 0 else { return "Resolve pending approvals, then try again." }
+        guard safe else { return "Finish active ADR tasks or approvals, then try again." }
+        guard ["idle", "ready", "partial", "error", "paused"].contains(phase),
+              ["idle", "ready", "error"].contains(inventory) else { return "Wait for scans to finish, then try again." }
+        return nil
     }
 }
 
@@ -157,6 +244,8 @@ extension ADRUpdates: SPUUpdaterDelegate {
     }
 
     func updater(_ updater: SPUUpdater, didAbortWithError error: Error) {
+        request = nil
+        issue = nil
         install = nil
         readyBuild = nil
     }
