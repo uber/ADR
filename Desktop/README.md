@@ -29,8 +29,9 @@ the distinction between a development artifact and a public release.
 **Setup & settings** is the home for capture and agent connections:
 
 - **Local capture** builds searchable history without installing an agent plugin.
-- **Protection → Connect** installs hooks for one agent, with no history search
-  or credential use by default. **Manage access** lets you enable either later.
+- **Agents → Connect agents** installs hooks for selected agents. The first
+  connection on an empty profile includes starter file rules. **Manage access**
+  lets you grant history search or credential use separately, per agent.
   Restart the agent, review trust, and use it normally. ADR shows recent hook
   activity without asking you to run a test or enabling capture.
 - **Updates** shows your current version. [Update preferences](docs/UPDATES.md)
@@ -44,8 +45,8 @@ the distinction between a development artifact and a public release.
 - **AI inventory** runs only when you request a scan. **Security reviews** has
   separate data-sharing consent and usage limits.
 
-Device-access guidance and advanced preferences are expandable, not mandatory
-setup steps. Browsing features or hiding the introduction does not enable them.
+**Advanced** contains diagnostics, the capture schedule, device permissions,
+custom artifact lists, app data and activity. Viewing settings changes nothing.
 
 Contributing to the code? Start with [component ownership and contracts](docs/COMPONENTS.md)
 and the [tracked refinement tasks](docs/DEVELOPMENT_TASKS.md). Libraries run within
@@ -57,7 +58,7 @@ the existing core; separating code does not add a daemon for each feature.
 
 - Start/pause collection from the menu bar or **Setup & settings → Local capture**.
 - Reuses the existing ADR Sensor parsers for Claude Code, Cursor, Codex, Copilot
-  CLI, DeepSeek Harness, Antigravity CLI, opencode, Gemini CLI, Cline, Warp, and Claude Desktop,
+  CLI, DeepSeek Harness, Antigravity CLI, Opencode, Gemini CLI, Cline, Warp, and Claude Desktop,
   subject to each collector's OS/format support.
 - Sessions, messages, tool arguments/results, projects, reported token usage,
   collection health, search, and JSON export.
@@ -174,7 +175,7 @@ operations, and limits. Hooks do not universally intercept automatic skill
 loading, MCP startup, arbitrary scripts, or dependency resolution.
 The page focuses on installed matches and blocked activity. Feed details are
 expandable; optional custom-list imports live under **Setup & settings →
-Protection → Custom artifact list**.
+Advanced → Custom artifact list**.
 
 ### File protection
 
@@ -182,13 +183,13 @@ Protection → Custom artifact list**.
   including requests that were allowed after approval. Routine passed checks
   remain available for hook health and local auditing without filling the page
   or repeatedly closing its controls.
-- **Add starter protections** in one click: an optional Block set for standard
+- First-time setup includes Block rules for standard
   Keychain, SSH/GPG, cloud, Kubernetes, Git, and package-registry credential
-  paths. Connect a protection hook first, then review the paths and add the
-  set. Existing choices stay intact. The onboarding card disappears afterward;
+  paths. Existing profiles can use **Add starter protections** in File protection.
+  Existing choices stay intact. The onboarding card disappears afterward;
   individual rules remain manageable. See the [starter set and its limits](docs/DEFAULT_PROTECTION.md).
 - Choose a file/folder and **Ask first** or **Block**.
-- Connect Claude Code, Codex, opencode, or GitHub Copilot CLI.
+- Connect Claude Code, Codex, Opencode, or GitHub Copilot CLI.
   Existing settings/hooks are preserved and backed up. Restart the agent after
   installing or removing a hook.
 - Bounded pre-read checks recognize common credential formats. Supported
@@ -230,7 +231,7 @@ is not silently labeled protected. See [the security model](docs/SECURITY.md).
 - Entries refresh after saving, removing, or recovering a credential. **Storage
   & recovery** retains a manual recheck for interrupted saves or restored files,
   rather than showing it as an everyday action for healthy entries.
-- In **Setup & settings → Protection**, choose **Manage access → Use saved credentials**.
+- In **Setup & settings → Agents**, choose **Manage access → Use saved credentials**.
   Select variables and keep per-command approval, or explicitly choose all
   current and future variables and/or automatic use. You can limit the starting
   folder to a project. Local programs receive real values, not just names;
@@ -295,19 +296,19 @@ uv run python scripts/build_macos.py
 open dist/ADR.app
 ```
 
-Click the **ADR** shield in the menu bar to see the local service, each agent’s
-hook activity, and pending credential requests. You can toggle local capture
+Click the **ADR** shield in the menu bar to see the local service, active agents
+and pending credential requests. You can toggle local capture
 without changing file protection. The gear opens **Setup & settings**; **…**
 shows the build number, restart, and quit. Choose **Open ADR Insights** to
 open the full workspace. Its private, one-time link authenticates the local
 browser; there is no operator-token copy/paste step.
 
-1. In **Setup & settings → Protection**, choose **Connect** next to an agent.
-   Leave optional access off. Equivalent CLI: `adr-desktop connect codex --protection-only`.
-2. Restart the agent, review its trust prompts and choose starter or individual
+1. In **Setup & settings → Agents**, choose **Connect agents** and select the agents to protect.
+   The CLI installs hooks without starter rules: `adr-desktop connect codex --protection-only`.
+2. Restart the agent, review its trust prompts and review the
    rules in **File protection**. **Active** means a pre-tool check reached ADR
    within 24 hours, not that every operation is protected. Optional guided tests
-   and trust checks are under **Setup & settings → Protection → Diagnostics**.
+   and trust checks are under **Setup & settings → Advanced → Agent diagnostics**.
 3. Optionally start **Local capture** to search existing logs yourself. To let an
    agent search them, separately enable **Search captured history** in **Manage access**.
 4. Optionally save a variable in **Credential vault** and allow it for a specific agent.

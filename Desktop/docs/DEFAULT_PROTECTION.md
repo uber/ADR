@@ -1,10 +1,13 @@
 # Starter file protection
 
-Connect a protection hook, then choose **File protection → Add starter protections** to add a baseline of
-**Block** rules. Expand **Review standard paths** first to see the exact
-locations for the current user's home directory. This is optional: launching
-or updating ADR does not add rules or install hooks. The API also rejects the
-starter action until a hook is configured for that same ADR profile.
+On a new profile, **Setup & settings → Connect agents** includes starter **Block**
+rules when you confirm protection and at least one connection succeeds. Launching
+or updating ADR never adds rules or installs hooks. Existing connections, custom
+rules, paused protection and previously removed starter rules are left alone.
+
+For existing profiles or CLI connections, choose **File protection → Add starter
+protections**. Expand **Review standard paths** to see the exact locations.
+The API requires a hook configured for the same ADR profile.
 
 ## Included paths
 

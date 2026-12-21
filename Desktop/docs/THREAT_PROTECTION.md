@@ -115,7 +115,7 @@ display labels or negative results.
 
 ## Add your own reviewed intelligence
 
-In **Setup & settings → Protection → Custom artifact list**, choose
+In **Setup & settings → Advanced → Custom artifact list**, choose
 **Import local list**, select a JSON file, review the preview, and confirm.
 The Malicious artifacts page keeps intelligence details expandable and focuses
 on matches and actual blocked activity. The import replaces only the previous custom list; bundled

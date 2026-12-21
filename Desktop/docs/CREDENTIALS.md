@@ -56,10 +56,10 @@ retained Keychain originals and historical filesystem backups.
 
 ## One plugin for your installed agents
 
-Choose **Setup & settings → Protection → Connect installed agents**.
-The configured-agent names in the top bar open this shared setup page.
+Choose **Setup & settings → Agents → Connect agents**.
+The active agent names in the top bar open this shared setup page.
 ADR detects the supported local CLIs and installs the same ADR integration for
-Claude Code, Codex, opencode, and GitHub Copilot CLI in one action. Missing or
+Claude Code, Codex, Opencode, and GitHub Copilot CLI in one action. Missing or
 failed installations are reported separately; they are not shown as protected.
 Restart the agents afterward and review their native plugin/hook trust prompts.
 
@@ -141,7 +141,7 @@ use**, a session ID links to its captured transcript under **Sessions**.
 ADR matches the command's unique run receipt in an ADR tool result, not the
 newest conversation, the connection name, or the working directory.
 
-Updated Claude Code, Codex, and opencode post-tool hooks can report a session ID
+Updated Claude Code, Codex, and Opencode post-tool hooks can report a session ID
 before its log is captured. A reported ID alone is not enough to choose a
 transcript: some harnesses report a parent session for subagent hooks. Links
 appear after normal collection finds the matching tool result. Existing
@@ -163,7 +163,7 @@ does not prevent every form of exfiltration or same-user process inspection.
 ## Pasting a credential into a prompt
 
 Updated Claude Code and Codex integrations install a **UserPromptSubmit** check.
-Update the integration from **Setup & settings → Protection**, restart the agent, and complete
+Update the integration from **Setup & settings → Agents**, restart the agent, and complete
 its hook-trust review. Merely rebuilding ADR does not install or trust new hooks.
 
 The check looks for saved values, recognizable key formats, and explicit

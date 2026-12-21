@@ -306,7 +306,9 @@ final class LineFramer: @unchecked Sendable {
             NSApp.activate(ignoringOtherApps: true)
             let alert = NSAlert()
             alert.messageText = "Allow this agent action once?"
-            alert.informativeText = "\(arguments["harness"] as? String ?? "Agent") · \(arguments["tool"] as? String ?? "Tool")\nReview the complete operation below. This does not change your saved rules."
+            let agent = arguments["harness"] as? String ?? "Agent"
+            let name = agent == "opencode" ? "Opencode" : agent
+            alert.informativeText = "\(name) · \(arguments["tool"] as? String ?? "Tool")\nReview the complete operation below. This does not change your saved rules."
             alert.addButton(withTitle: "Deny")
             alert.addButton(withTitle: "Allow once")
             let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 500, height: 220))

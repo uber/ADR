@@ -9,7 +9,7 @@ from ..storage.files import read_private_json
 HARNESS_LABELS = {
     "claude": "Claude Code",
     "codex": "Codex",
-    "opencode": "opencode",
+    "opencode": "Opencode",
     "copilot": "GitHub Copilot CLI",
 }
 PLUGIN_NAME = "adr-agent"

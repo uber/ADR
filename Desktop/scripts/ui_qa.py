@@ -261,6 +261,8 @@ def check_capture_controls(page, context, runtime):
 
 def open_capture_preferences(page):
     expect(page.locator("#page")).to_have_attribute("aria-busy", "false")
+    if not page.locator("#settings-capture-preferences-summary").is_visible():
+        page.locator("#settings-advanced-summary").click()
     panel = page.locator('details[data-view-key="capture-preferences"]')
     if panel.get_attribute("open") is None:
         panel.locator("summary").click()
@@ -384,13 +386,10 @@ def check_starter_protection(page, runtime, screenshots):
         protection_tab.get_by_role("heading", name="File protection", exact=True).wait_for()
         page.locator("#configured-agents").click()
         page.get_by_role("heading", name="Setup & settings", exact=True).wait_for()
-        page.get_by_role("button", name="Connect installed agents", exact=True).click()
+        page.get_by_role("button", name="Connect agents", exact=True).click()
         modal = page.locator("dialog[open]")
-        # Exercise the explicit broad-access opt-in; first-run QA covers the safer default.
-        modal.get_by_label("Search captured history").check()
-        modal.get_by_label("Use saved credentials").check()
-        modal.get_by_label("All current and future variables").check()
-        modal.get_by_label("Run without asking each time").check()
+        expect(modal.get_by_label("Opencode", exact=True)).to_be_checked()
+        expect(modal.get_by_label("Use saved credentials")).to_have_count(0)
         # Wait for setup itself, not just the click. A separate feature tab
         # must keep its starter action disabled while installation is pending.
         with page.expect_response(
@@ -400,7 +399,7 @@ def check_starter_protection(page, runtime, screenshots):
             ),
             timeout=60000,
         ) as connected:
-            modal.get_by_role("button", name="Connect installed agents", exact=True).click()
+            modal.get_by_role("button", name="Connect", exact=True).click()
             expect(modal.get_by_role("button", name="Working…", exact=True)).to_be_disabled()
             expect(protection_tab.get_by_role(
                 "button", name="Add starter protections", exact=True
@@ -414,6 +413,18 @@ def check_starter_protection(page, runtime, screenshots):
     }
     expect(modal).to_have_count(0)
     assert runtime.starter_protection()["connected"] is True
+    assert not runtime.starter_protection()["applied"], "Custom rules are not changed at connect time"
+    assert not any(item["vault_connected"] for item in runtime.status()["hooks"])
+    # Sharing requires a separate per-agent opt-in.
+    page.locator("#quiet-agents-summary").click()
+    page.get_by_role("button", name="Manage access for Codex").click()
+    modal = page.get_by_role("dialog", name="Codex access")
+    modal.get_by_label("Search captured history").check()
+    modal.get_by_label("Use saved credentials").check()
+    modal.get_by_label("All current and future variables").check()
+    modal.get_by_label("Run without asking each time").check()
+    modal.get_by_role("button", name="Save access").click()
+    expect(modal).to_have_count(0, timeout=60000)
     page.locator('a[data-route="/protection"]').click()
     page.get_by_role("heading", name="File protection", exact=True).wait_for()
     expect(page.get_by_role("button", name="Add starter protections", exact=True)).to_be_enabled()
@@ -432,7 +443,7 @@ def check_starter_protection(page, runtime, screenshots):
     assert runtime.policy["rules"][: len(original_rules)] == original_rules
     assert len(runtime.policy["rules"]) == len(original_rules) + expected
     assert {item["harness"] for item in runtime.status()["hooks"] if item["vault_connected"]} == {
-        "claude", "codex", "opencode", "copilot",
+        "codex",
     }
     page.reload()
     page.get_by_role("heading", name="File protection", exact=True).wait_for()

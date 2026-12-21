@@ -18,7 +18,7 @@ Hooks reread/recheck the policy in the calling agent's context after positive
 native approval, so a changed feed cannot be overridden by a stale approval.
 
 Installing or updating the app does not install or trust any agent integration.
-Use **Setup & settings → Protection → Connect installed agents** or the [agent integration command](AGENT_INTEGRATION.md),
+Use **Setup & settings → Agents → Connect agents** or the [agent integration command](AGENT_INTEGRATION.md),
 then restart the agent. New plugins install hooks by default. Context and vault commands are optional.
 [Passive status](AGENT_INTEGRATION.md#passive-status) updates as you work.
 A configuration file alone is not proof that a running session loaded the hook.
@@ -29,28 +29,28 @@ A configuration file alone is not proof that a running session loaded the hook.
 | --- | --- | --- | --- |
 | [Claude Code](https://code.claude.com/docs/en/hooks) | `~/.claude/settings.json` | Native PreToolUse deny/ask | PostToolUse requests a typed replacement for supported built-ins and MCP; otherwise requests a turn stop |
 | [Codex](https://learn.chatgpt.com/docs/hooks) | `$CODEX_HOME/hooks.json`, default `~/.codex/hooks.json` | PreToolUse deny; ADR native dialog resolves Ask first | PostToolUse `decision: block` withholds the result |
-| [opencode V1](https://opencode.ai/docs/plugins/), [V2](https://opencode.ai/v2/docs/build/plugins/) | `$XDG_CONFIG_HOME/opencode/plugins/adr-desktop.js`, default `~/.config/opencode/plugins/adr-desktop.js` | `tool.execute.before` / `execute.before` refuses a blocked operation | Replaces the full output/result, including metadata and attachments |
+| [Opencode V1](https://opencode.ai/docs/plugins/), [V2](https://opencode.ai/v2/docs/build/plugins/) | `$XDG_CONFIG_HOME/opencode/plugins/adr-desktop.js`, default `~/.config/opencode/plugins/adr-desktop.js` | `tool.execute.before` / `execute.before` refuses a blocked operation | Replaces the full output/result, including metadata and attachments |
 | [GitHub Copilot CLI](https://docs.github.com/en/copilot/reference/hooks-configuration) | `~/.copilot/hooks/adr-desktop.json` | preToolUse deny; ADR native dialog resolves Ask first | Not installed in this preview. Current Copilot contracts expose output transformation; ADR has not yet implemented or validated that integration. |
 
 The table's user-hook paths remain supported for older direct integrations.
 New native plugins package their hook definitions under `hooks/hooks.json`;
 the client plugin manager owns registration/cache placement.
 
-The opencode adapter exports both `server` and `setup` interfaces for the
-documented OpenCode 1.18.29+ compatibility path and V2. V2 resolves the actual
+The Opencode adapter exports both `server` and `setup` interfaces for the
+documented Opencode 1.18.29+ compatibility path and V2. V2 resolves the actual
 session location rather than assuming the plugin instance's directory.
 Agent-version, trust, or managed-policy restrictions can prevent hook execution;
 ADR does not bypass those restrictions. Native Windows installation remains
 unavailable in this preview.
 
 Existing hook entries are preserved. Claude/Codex installation and removal
-touch only ADR's pre/post/prompt entries. The opencode plugin uses a profile-bound
+touch only ADR's pre/post/prompt entries. The Opencode plugin uses a profile-bound
 receipt; an existing foreign or edited file is not overwritten or removed.
 Disconnect keeps a recoverable copy of ADR's plugin.
 
 ## Check activation before relying on protection
 
-**Setup & settings → Protection → Diagnostics** includes these optional checks.
+**Setup & settings → Advanced → Agent diagnostics** includes these optional checks.
 They run only on request. Neither starts a model turn,
 approves trust, nor automatically reinstalls an integration.
 
@@ -60,7 +60,7 @@ approves trust, nor automatically reinstalls an integration.
   It does not return raw configuration, commands or other plugins. Missing, modified,
   disabled, ambiguous or untrusted entries need attention. Review ADR's entries
   individually in `/hooks`. Project-specific settings can differ.
-- **opencode → Check activation** invokes `opencode plugin list`, which can start
+- **Opencode → Check activation** invokes `opencode plugin list`, which can start
   the local service and load plugins. The v2 server may return an empty list before
   activation finishes. ADR retries twice against the normal service and matches
   both the plugin ID and local path. No match means pending, not a failed install.
@@ -77,7 +77,7 @@ prove the agent is safe. If the app cannot start, see [offline disconnect](AGENT
 
 ## Native patches and remote work
 
-For Codex `apply_patch` (`tool_input.command`) and opencode `patch` / `apply_patch`
+For Codex `apply_patch` (`tool_input.command`) and Opencode `patch` / `apply_patch`
 (`patchText`), ADR checks each declared add, delete, update and move destination
 against the shared file rules. One Block denies the whole operation, including
 when a different file requires approval. The effective hook `cwd` is the base,

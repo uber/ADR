@@ -20,7 +20,7 @@ SOURCE_LABELS = {
     "codex": "Codex",
     "copilot": "GitHub Copilot CLI",
     "dsh": "DeepSeek Harness",
-    "opencode": "opencode",
+    "opencode": "Opencode",
     "gemini": "Gemini CLI",
     "cline": "Cline",
     "warp": "Warp Terminal",

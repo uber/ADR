@@ -91,10 +91,10 @@ def check_passive_setup(page, runtime, writes, shots):
     page.screenshot(path=str(shots / "first-run-overview.png"), full_page=True)
     page.get_by_role("link", name="Set up ADR", exact=True).click()
     page.get_by_role("heading", name="Setup & settings", exact=True).wait_for()
-    expect(page.get_by_role("heading", name="Protection", exact=True)).to_be_visible()
+    expect(page.get_by_role("heading", name="Agents", exact=True)).to_be_visible()
     expect(page.locator("#page")).not_to_contain_text("Prompt protection")
     expect(page.locator(".topbar button")).to_have_count(0)
-    expect(page.locator("#configured-agents")).to_have_text("Set up agent hooks")
+    expect(page.locator("#configured-agents")).to_have_text("Set up agents")
     expect(page.locator(".local-note")).not_to_contain_text("Agent reviews")
     expect(page.get_by_label("Capture interval", exact=True)).to_be_hidden()
     expect(page.get_by_role("button", name="Open Full Disk Access", exact=True)).to_be_hidden()
@@ -116,7 +116,7 @@ def check_passive_setup(page, runtime, writes, shots):
             help_panel.locator("summary").click()
             expect(help_panel.get_by_text("trusted Claude Code and Codex", exact=False)).to_be_visible()
         if route in ("/protection", "/credentials"):
-            expect(page.get_by_role("button", name="Connect installed agents", exact=True)).to_have_count(0)
+            expect(page.get_by_role("button", name="Connect agents", exact=True)).to_have_count(0)
             expect(page.locator(".connection-summary")).to_have_count(0)
             expect(page.locator("#page")).not_to_contain_text("Hook activity")
             page.locator("#configured-agents").click()
@@ -176,7 +176,7 @@ def check_capture(page, runtime, shots):
         expect(page.get_by_role("button", name="Pause local capture", exact=True)).to_be_enabled()
         expect(page.get_by_role("button", name="Pause local capture", exact=True)).to_be_focused()
         expect(page.locator(".topbar button")).to_have_count(0)
-        expect(page.get_by_text("Capture is on", exact=True)).to_be_visible()
+        expect(page.get_by_text("Checking local agent logs…", exact=True)).to_be_visible()
         assert runtime.store.settings()["recording"] is True
     finally:
         page.unroute("**/api/collector/start")
@@ -205,29 +205,30 @@ def check_capture(page, runtime, shots):
     expect(page.locator("#app-status-label")).to_have_text("ADR is running")
     open_setup(page)
     page.get_by_role("button", name="Pause local capture", exact=True).click()
-    expect(page.get_by_text("Capture is paused", exact=True)).to_be_visible()
+    expect(page.get_by_text("Save searchable copies", exact=False)).to_be_visible()
     expect(page.get_by_role("button", name="Start local capture", exact=True)).to_be_focused()
     assert runtime.store.settings()["recording"] is False
 
 
 def check_connections(page, runtime, writes, shots):
     before = list(writes)
-    page.get_by_role("button", name="Connect installed agents", exact=True).click()
-    consent = page.get_by_role("dialog", name="Connect installed agents", exact=True)
-    expect(consent).to_contain_text("across this device")
-    expect(consent.get_by_label("Search captured history")).not_to_be_checked()
-    expect(consent.get_by_label("Use saved credentials")).not_to_be_checked()
-    consent.get_by_label("Use saved credentials").check()
-    expect(consent.get_by_label("All current and future variables")).not_to_be_checked()
-    expect(consent.get_by_label("Run without asking each time")).not_to_be_checked()
-    expect(consent).to_contain_text("Local programs receive the real values")
+    page.get_by_role("button", name="Connect agents", exact=True).click()
+    consent = page.get_by_role("dialog", name="Connect agents", exact=True)
+    expect(consent).to_contain_text("SSH keys")
+    expect(consent.get_by_role("checkbox")).to_have_count(2)
+    expect(consent.get_by_label("Claude Code")).to_be_checked()
+    expect(consent.get_by_label("Search captured history")).to_have_count(0)
+    expect(consent.get_by_label("Use saved credentials")).to_have_count(0)
+    expect(page.locator(".agent-settings")).not_to_contain_text("Opencode")
+    expect(page.locator("#page")).not_to_contain_text("Optional features")
+    page.screenshot(path=str(shots / "connect-agents.png"))
     page.keyboard.press("Escape")
     expect(consent).to_have_count(0)
     assert writes == before and runtime.integration_driver.installs == []
 
-    page.get_by_role("button", name="Connect installed agents", exact=True).click()
+    page.get_by_role("button", name="Connect agents", exact=True).click()
     with page.expect_response("**/api/integrations/connect-all", timeout=60000) as response:
-        consent.get_by_role("button", name="Connect installed agents", exact=True).click()
+        consent.get_by_role("button", name="Connect", exact=True).click()
     assert response.value.status == 200
     assert {item["harness"]: item["status"] for item in response.value.json()["items"]} == {
         "claude": "configured", "codex": "needs_repair",
@@ -238,26 +239,32 @@ def check_connections(page, runtime, writes, shots):
     results.get_by_role("button", name="Done", exact=True).click()
     rows = page.locator(".integration-list > li")
     claude = rows.filter(has=page.get_by_text("Claude Code", exact=True))
-    expect(claude).to_contain_text("Waiting for activity")
+    expect(claude).to_be_hidden()
+    expect(page.locator("#quiet-agents-summary")).to_have_text("Other connections (1)")
+    expect(page.locator("#page")).not_to_contain_text("Waiting for activity")
+    assert runtime.starter_protection()["applied"]
+    assert runtime.policy["rules"]
     expect(claude).not_to_contain_text("Test protection")
     expect(page.get_by_role("button", name="Test protection for Claude Code")).to_have_count(0)
-    expect(page.locator("#configured-agents .hook-chip")).to_have_text(["Claude Code"])
+    expect(page.locator("#configured-agents .hook-chip")).to_have_count(0)
     assert not runtime.store.rows("SELECT id FROM grants")
     saved_grant = read_receipt(runtime.state_dir, "claude")["grant_id"]
     page.screenshot(path=str(shots / "setup-partial-connections.png"), full_page=True)
 
     runtime.integration_driver.fail.clear()
-    page.get_by_role("button", name="Update installed agents", exact=True).click()
+    page.get_by_role("button", name="Repair for Codex", exact=True).click()
+    repair = page.get_by_role("dialog", name="Codex access")
     with page.expect_response("**/api/integrations/connect-all", timeout=60000):
-        consent.get_by_role("button", name="Connect installed agents", exact=True).click()
-    expect(consent).to_have_count(0)
-    expect(rows.filter(has=page.get_by_text("Codex", exact=True))).to_contain_text("Waiting for activity")
-    expect(page.locator("#configured-agents .hook-chip")).to_have_text(["Claude Code", "Codex"])
+        repair.get_by_role("button", name="Repair", exact=True).click()
+    expect(repair).to_have_count(0)
+    expect(page.locator("#quiet-agents-summary")).to_have_text("Connected agents (2)")
+    expect(page.locator("#configured-agents .hook-chip")).to_have_count(0)
     assert read_receipt(runtime.state_dir, "claude")["grant_id"] == saved_grant
     assert not runtime.store.rows("SELECT id FROM grants")
     assert runtime.store.settings()["recording"] is False
     assert not runtime.reviews.preferences()["consented"]
 
+    page.locator("#settings-advanced-summary").click()
     page.locator("#settings-diagnostics-summary").click()
     # Checking the CLI is explicit. Do not start a real Codex process in browser QA.
     endpoint = "**/api/integrations/codex/inspect"
@@ -302,12 +309,20 @@ def check_connections(page, runtime, writes, shots):
     test.get_by_label("The second tool call showed an ADR denial").check()
     test.get_by_role("button", name="Verify results").click()
     expect(claude).to_contain_text("Active")
+    expect(page.locator("#configured-agents .hook-chip")).to_have_text(["Claude Code"])
+    expect(rows.filter(has_text="Codex")).to_be_hidden()
     expect(page.locator('details[data-view-key="diagnostics"]')).to_contain_text("Read test passed")
     assert not Path(paths["control"]).exists()
     assert not runtime.store.rows("SELECT id FROM grants")
     page.get_by_role("button", name="Manage access for Claude Code").click()
     edit = page.get_by_role("dialog", name="Claude Code access")
+    expect(edit.get_by_label("Use saved credentials")).not_to_be_checked()
+    expect(edit.get_by_label("Search captured history")).not_to_be_checked()
+    expect(edit.get_by_role("button", name="Disconnect Claude Code")).to_be_visible()
     edit.get_by_label("Use saved credentials").check()
+    expect(edit.get_by_label("All current and future variables")).not_to_be_checked()
+    expect(edit.get_by_label("Run without asking each time")).not_to_be_checked()
+    expect(edit).to_contain_text("Local programs receive the real values")
     page.screenshot(path=str(shots / "manage-access.png"))
     edit.get_by_label("All current and future variables").check()
     edit.get_by_role("button", name="Save access").click()
@@ -329,14 +344,14 @@ def check_connections(page, runtime, writes, shots):
         (datetime.now(timezone.utc).isoformat(), "claude", "synthetic-setup",
          "Read", "pass", "Synthetic hook report", "[]"),
     )
-    expect(claude).to_contain_text("Last hook activity:", timeout=10000)
+    expect(claude.locator("[data-hook-report]")).to_be_visible(timeout=10000)
     expect(preferences).to_have_attribute("open", "")
     expect(preferences.locator("summary")).to_be_focused()
     page.keyboard.press("Enter")
     expect(page.get_by_label("Capture interval", exact=True)).to_be_hidden()
 
     # Controls and links also keep focus when another status update arrives.
-    connect = page.get_by_role("button", name="Update installed agents", exact=True)
+    connect = page.get_by_role("button", name="Manage access for Claude Code", exact=True)
     connect.focus()
     runtime.store.execute(
         """INSERT INTO hook_events(timestamp,harness,session_id,tool,decision,reason,paths)
@@ -345,10 +360,10 @@ def check_connections(page, runtime, writes, shots):
          "Read", "pass", "Synthetic hook report", "[]"),
     )
     expect(rows.filter(has=page.get_by_text("Codex", exact=True))).to_contain_text(
-        "Last hook activity:", timeout=10000,
+        "Active", timeout=10000,
     )
     expect(connect).to_be_focused()
-    feature = page.locator("#capability-protection")
+    feature = page.locator("#agent-file-rules")
     feature.focus()
     runtime.store.setting("interval_seconds", 900)
     expect(page.get_by_label("Capture interval", exact=True)).to_have_value("900", timeout=10000)
@@ -387,7 +402,7 @@ def check_vault_without_capture(page, runtime):
     try:
         page.reload()
         page.get_by_role("heading", name="Credential vault", exact=True).wait_for()
-        expect(page.locator("#configured-agents .hook-chip")).to_have_text(["Claude Code", "Codex"])
+        expect(page.locator("#configured-agents .hook-chip")).to_have_text(["Codex"])
         expect(page.locator(".connection-summary")).to_have_count(0)
         expect(page.locator("#page")).not_to_contain_text("agents configured")
         page.locator("#configured-agents").click()
@@ -443,7 +458,8 @@ def check_update_preferences(page, runtime, shots):
     expect(page.get_by_text("Resolve pending approvals, then try again.")).to_be_visible(timeout=10000)
     expect(install).to_be_enabled()
     button.click()
-    expect(modal.get_by_label("Release channel").locator("option")).to_have_count(1)
+    expect(modal.get_by_label("Release channel")).to_have_count(0)
+    expect(modal.locator('input[name="channel"]')).to_have_value("preview")
     expect(modal).to_contain_text("without GitHub sign-in")
     modal.get_by_label("Updates", exact=True).select_option("automatic")
     page.screenshot(path=str(shots / "github-preview.png"))

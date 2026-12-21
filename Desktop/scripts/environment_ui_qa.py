@@ -41,7 +41,8 @@ def check_environment_vault(page, runtime, screenshots):
     expect(row).to_contain_text("Encrypted local copy ready.")
     expect(page.get_by_role("button", name="Refresh storage", exact=True)).to_be_hidden()
     grants = runtime.store.rows("SELECT * FROM grants WHERE kind='agent' AND revoked=0")
-    assert len(grants) == 4
+    # Only the one agent explicitly granted vault access after initial setup.
+    assert [grant["name"] for grant in grants] == ["Codex · ADR"]
     assert not runtime.store.rows("SELECT * FROM grants WHERE kind='execution'")
     for grant in grants:
         assert grant["history_scope"] == "device" and grant["approval_mode"] == "automatic"

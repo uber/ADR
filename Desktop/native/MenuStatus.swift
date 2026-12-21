@@ -8,7 +8,7 @@ struct MenuSnapshot: Equatable {
             case unavailable = "CLI unavailable"
             case update = "Update needed"
             case paused = "Rules paused"
-            case waiting = "Waiting for activity"
+            case idle
             case restart = "Restart required"
             case active = "Active"
         }
@@ -28,12 +28,17 @@ struct MenuSnapshot: Equatable {
             else if hook["needs_update"] as? Bool != false { check = .update }
             else if !rulesEnabled { check = .paused }
             else if hook["health"] as? String == "restart" { check = .restart }
-            else if hook["health"] as? String == "active", hook["last_pre"] is String { check = .active }
-            else { check = .waiting }
+            else if hook["health"] as? String == "active", let last = hook["last_pre"] as? String,
+                    !last.isEmpty { check = .active }
+            else { check = .idle }
         }
     }
 
     let agents: [Agent]
+    var activeAgents: [Agent] { agents.filter { $0.check == .active } }
+    var needsAttention: Bool {
+        agents.contains { [Agent.Check.repair, .unavailable, .update, .restart].contains($0.check) }
+    }
     let rulesEnabled: Bool
     let ruleCount: Int
     var recording: Bool

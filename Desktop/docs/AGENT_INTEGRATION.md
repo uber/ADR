@@ -2,12 +2,14 @@
 
 ## Start with protection only
 
-Choose **Setup & settings → Protection → Connect** next to one supported agent.
-Leave both optional permissions off and choose **Save access**. For several new
-agents, **Connect installed agents** lets you uncheck agents to leave untouched.
-When updating agents with existing sharing, bulk update preserves each existing
-scope; use **Manage access** on one row to change it. Restart agents and review
-native trust prompts after every install or update.
+Choose **Setup & settings → Agents → Connect agents**. Select the detected agents
+you want to protect and click **Connect**. A new profile includes
+[starter file rules](DEFAULT_PROTECTION.md). Existing agents aren't reconfigured.
+Restart selected agents and review their native trust prompts.
+
+To change sharing or disconnect, open **Manage access** on one agent. Expand
+**Connected agents** or **Other connections** to find an idle agent. Repair and
+update actions open the same permission review before installing changes.
 
 | Choice | Effect |
 | --- | --- |
@@ -45,8 +47,9 @@ restart the agent, review its trust prompts and work normally.
 - **Active**: ADR received a pre-tool report for the agent after setup and within
   the last 24 hours. This is not attestation of an individual process, project,
   or enforcement of every operation. Post-tool activity alone doesn't count.
-- **Waiting for activity**: no recent pre-tool report. This is normal for an idle
-  agent. For an hour after reconfiguration, **Restart required** reminds you to
+- The menu and Insights header list active agents only. Idle protection-only
+  connections are collapsed in Settings. Sharing grants and warnings remain visible.
+  For an hour after reconfiguration, **Restart required** reminds you to
   reload the plugin until activity is observed; ADR cannot detect a restart itself.
 - An unavailable CLI, a damaged or outdated integration, or paused file rules
   takes precedence over observed activity. Review the corresponding setup row.
@@ -57,7 +60,7 @@ This is an **optional diagnostic**, not an onboarding step. A successful guided
 check and ordinary hook activity are different measures.
 
 1. With ADR running and file rules enabled, restart the configured agent and
-   review its trust prompts. Open **Setup & settings → Protection → Diagnostics**
+   review its trust prompts. Open **Setup & settings → Advanced → Agent diagnostics**
    and click **Test protection** for that agent.
 2. Copy the generated request into one fresh agent session. It asks for two
    separate reads of temporary synthetic files. The agent may send paths and test
@@ -81,7 +84,7 @@ access succeeded or that enforcement worked. See [hook limits](HOOKS.md).
 
 ## Packaging
 
-The `.mcp.json` file or opencode MCP registration below is present **only**
+The `.mcp.json` file or Opencode MCP registration below is present **only**
 when history or credential use is enabled. Protection-only packages omit the
 vault skill and MCP definitions. The Context-only server is `adr_context`;
 connections with vault command access use `adr`.
@@ -92,7 +95,7 @@ connections with vault command access use `adr`.
   `hooks/hooks.json`, and `.mcp.json`.
 - GitHub Copilot CLI: a local plugin with `plugin.json`, its pre-tool hooks,
   and `.mcp.json`.
-- opencode: the local plugin registers protection callbacks and `adr`, using
+- Opencode: the local plugin registers protection callbacks and `adr`, using
   the V1 configuration hook or V2 MCP registry transform.
 
 Claude/Codex/Copilot installation uses their own plugin managers and a

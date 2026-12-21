@@ -33,6 +33,56 @@ def access(runtime, receipt):
     return read_private_json(runtime.state_dir / "agents" / f"{receipt['grant_id']}.json")
 
 
+def test_first_connect_includes_file_rules_but_no_sharing(client, runtime, owner):
+    path = "/api/integrations/connect-all"
+    body = {"include_starter": True, "choices": {"codex": {"expected_revision": ""}}}
+    status = runtime.status()
+    assert status["sources"]["opencode"] == "Opencode"
+    assert next(h for h in status["hooks"] if h["harness"] == "opencode")["name"] == "Opencode"
+    assert status["protection"]["include_starter"] and not runtime.policy["rules"]
+    assert client.post(path, json=body).status_code == 401
+    assert client.post(path, json={**body, "include_starter": "yes"}, headers=owner).status_code == 422
+    broad = {"codex": {"expected_revision": "", "allow_context": True}}
+    assert client.post(path, json={**body, "choices": broad}, headers=owner).status_code == 400
+    assert not runtime.policy["rules"]
+    expected = runtime.starter_protection()["available"]
+    result = client.post(path, json=body, headers=owner).json()
+    assert result["starter_added"] == expected > 0
+    assert all(rule["action"] == "block" for rule in runtime.policy["rules"])
+    assert not runtime.status()["protection"]["include_starter"]
+    assert not runtime.store.rows("SELECT id FROM grants")
+    assert not runtime.store.settings()["recording"]
+    assert not runtime.reviews.preferences()["consented"]
+    for rule in list(runtime.policy["rules"]):
+        runtime.change_policy(delete=rule["id"])
+    body["choices"] = {"claude": {"expected_revision": ""}}
+    assert client.post(path, json=body, headers=owner).json()["starter_added"] == 0
+    assert not runtime.policy["rules"]
+
+
+@pytest.mark.parametrize("condition", ["paused", "custom", "existing", "failed", "write_error"])
+def test_first_connect_respects_existing_setup_and_failures(client, runtime, owner, monkeypatch, condition):
+    if condition == "paused":
+        runtime.change_policy(enabled=False)
+    if condition == "custom":
+        runtime.change_policy(add={"path": str(Path.home() / "work"), "kind": "directory", "action": "ask"})
+    if condition == "existing":
+        change(client, runtime, owner, harness="claude")
+    if condition == "write_error":
+        def fail():
+            raise OSError("synthetic")
+
+        monkeypatch.setattr(runtime, "add_starter_protection", fail)
+    before = json.loads(json.dumps(runtime.policy))
+    body = {"include_starter": True, "choices": {
+        "codex": {"expected_revision": "stale" if condition == "failed" else ""},
+    }}
+    result = client.post("/api/integrations/connect-all", json=body, headers=owner).json()
+    assert result["starter_added"] == 0
+    assert result["items"][0]["status"] == ("needs_repair" if condition == "failed" else "configured")
+    assert runtime.policy == before
+
+
 @pytest.mark.parametrize("harness", HARNESS_LABELS)
 def test_protection_only_installs_no_mcp_or_access_files(client, runtime, owner, harness):
     record = change(client, runtime, owner, harness)

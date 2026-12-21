@@ -387,10 +387,39 @@ def connect(runtime, harness, *, allow_context, allow_credentials=False, driver=
         }
 
 
-def connect_all(runtime, *, allow_agents=False, choices=None, driver=None):
+def connect_all(runtime, *, allow_agents=False, choices=None, driver=None, include_starter=False):
     """One explicit owner action; missing/failed clients never masquerade as connected."""
     if bool(allow_agents) == bool(choices):
         raise ValueError("Confirm connecting installed agents to ADR history and saved credentials")
+    if not include_starter:
+        return _connect_selected(runtime, choices, driver)
+    if not choices or any(not choice.get("protection_only") for choice in choices.values()):
+        raise ValueError("Starter setup requires a protection-only connection")
+    # Only the first explicit Connect action can include defaults. Never
+    # restore removed rules or change an existing setup during repair.
+    with runtime.integration_lock:
+        pristine = runtime.empty_file_policy() and not any(
+            read_receipt(runtime.state_dir, name) or hooks.installed(name, state_dir=runtime.state_dir)
+            for name in HARNESS_LABELS
+        )
+        result = _connect_selected(runtime, choices, driver)
+        result["starter_added"] = 0
+        if not pristine or not result["restart_required"]:
+            return result
+        with runtime.policy_lock:
+            if not runtime.empty_file_policy():
+                return result
+            try:
+                starter = runtime.add_starter_protection()
+                result["starter_added"] = starter["added"]
+                result["starter_skipped"] = starter["unavailable"]
+            except (OSError, ValueError):
+                # A successful agent install is still real even if policy storage failed.
+                result["starter_error"] = True
+        return result
+
+
+def _connect_selected(runtime, choices, driver):
     driver = driver or NativePluginDriver()
     results = []
     for harness in (choices or HARNESS_LABELS):

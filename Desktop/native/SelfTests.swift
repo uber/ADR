@@ -212,7 +212,7 @@ enum NativeSelfTests {
         }
         let ready = try snapshot()
         try require(ready.ruleLabel == "1 rule" && !ready.recording && !ready.captureIssue)
-        try require(ready.agents.first?.check == .active)
+        try require(ready.activeAgents.count == 1 && !ready.needsAttention)
         try require(MenuStatus.running(ready).barTitle == " ADR 1")
         try require(MenuStatus.running(ready).summary == "1 credential request pending")
         status["pending"] = 0
@@ -220,18 +220,25 @@ enum NativeSelfTests {
         status["protection"] = ["enabled": false, "rules": 3]
         let paused = try snapshot()
         try require(paused.recording && paused.captureIssue && paused.ruleLabel == "Paused")
-        try require(paused.agents.first?.check == .paused)
+        try require(paused.agents.first?.check == .paused && paused.activeAgents.isEmpty)
         try require(MenuStatus.running(paused).summary == "Capture incomplete")
         let cases: [(String, Any, MenuSnapshot.Agent.Check)] = [
             ("needs_update", true, .update),
             ("available", false, .unavailable), ("needs_repair", true, .repair),
-            ("health", "restart", .restart), ("health", "waiting", .waiting),
-            ("last_pre", NSNull(), .waiting), ("health", "unknown", .waiting),
+            ("health", "restart", .restart), ("health", "waiting", .idle),
+            ("last_pre", NSNull(), .idle), ("health", "unknown", .idle), ("last_pre", "", .idle),
         ]
+        status["protection"] = ["enabled": true, "rules": 1]
         for (field, value, expected) in cases {
             var modified = hook
+            modified["harness"] = "opencode"
+            modified["name"] = "Opencode"
             modified[field] = value
             try require(MenuSnapshot.Agent(modified, rulesEnabled: true)?.check == expected)
+            status["hooks"] = [hook, modified]
+            let mixed = try snapshot()
+            try require(mixed.activeAgents.map { $0.name } == ["Claude Code"])
+            try require(mixed.needsAttention == (expected != .idle))
         }
         status["hooks"] = [["installed": false, "name": "Codex", "harness": "codex"]]
         try require(try snapshot().agents.isEmpty)

@@ -165,6 +165,12 @@ class Runtime:
         self.policy = updated
         self.threats.remember_generation(updated["threats"]["generation"], compiled=compiled)
 
+    def empty_file_policy(self):
+        with self.policy_lock:
+            return bool(
+                self.policy["enabled"] and not self.policy["rules"] and not self.policy.get("starter_applied")
+            )
+
     def starter_protection(self):
         with self.policy_lock:
             return {
@@ -411,6 +417,7 @@ class Runtime:
         except (OSError, ValueError):
             bridge_ready = False
         connections = {}
+        first_setup = self.empty_file_policy()
         now = datetime.now(timezone.utc)
         recent = (now - timedelta(days=1)).isoformat(timespec="milliseconds")
         driver = getattr(self, "integration_driver", None) or NativePluginDriver()
@@ -434,6 +441,8 @@ class Runtime:
             except (OSError, ValueError, KeyError):
                 repair = True
             installed_hook = installed(harness, state_dir=self.state_dir)
+            if receipt or repair or installed_hook:
+                first_setup = False
             installed_at = (receipt or {}).get("updated_at") or ""
             # Bound the passive lookup to the existing hook_recent timestamp index.
             last_pre = self.store.one(
@@ -489,6 +498,7 @@ class Runtime:
             "protection": {
                 "enabled": self.policy["enabled"],
                 "rules": len(self.policy["rules"]),
+                "include_starter": first_setup,
                 "latest_intervention_id": (
                     self.store.one(
                         """SELECT id FROM hook_events WHERE decision IN ('deny','ask')

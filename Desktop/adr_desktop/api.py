@@ -269,6 +269,7 @@ class AgentAccess(Input):
 class AllIntegrationsConsent(Input):
     allow_agents: bool = Field(False, strict=True)
     choices: dict[Harness, AgentAccess] = Field(default_factory=dict)
+    include_starter: bool = Field(False, strict=True)
 
 
 class IntegrationEnrollment(IntegrationConsent):
@@ -723,6 +724,7 @@ def create_app(runtime) -> FastAPI:
         return await run_in_threadpool(
             agent_plugins.connect_all, runtime, allow_agents=body.allow_agents,
             choices={key: access.options() for key, access in body.choices.items()},
+            include_starter=body.include_starter,
             driver=getattr(runtime, "integration_driver", None),
         )
 

@@ -46,7 +46,7 @@ struct StatusPopover: View {
             switch model.status {
             case .running(let snapshot):
                 Divider()
-                agents(snapshot.agents)
+                agents(snapshot)
                 controls(snapshot)
                 if let build = model.update.build {
                     HStack {
@@ -139,25 +139,24 @@ struct StatusPopover: View {
         }
     }
 
-    private func agents(_ agents: [MenuSnapshot.Agent]) -> some View {
+    private func agents(_ snapshot: MenuSnapshot) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text("AGENTS").font(.caption.weight(.semibold)).tracking(0.8).foregroundColor(.secondary)
                 Spacer()
-                Button(agents.isEmpty ? "Connect an agent" : "Manage") { perform(.open(.settings)) }
+                if snapshot.needsAttention {
+                    Label("Needs attention", systemImage: "exclamationmark.triangle")
+                        .font(.caption).foregroundColor(warning)
+                }
+                Button(snapshot.agents.isEmpty ? "Connect agents" : "Manage") { perform(.open(.settings)) }
                     .buttonStyle(.link).tint(accent).font(.callout)
             }
-            if agents.isEmpty {
-                Text("Connect an agent to check its file access.")
-                    .font(.callout).foregroundColor(.secondary)
-            }
-            ForEach(agents) { agent in
+            ForEach(snapshot.activeAgents) { agent in
                 HStack {
                     agentMark(agent)
                     Text(agent.name).fontWeight(.medium)
                     Spacer()
-                    badge(agent.check.rawValue, color: agent.check == .active ? accent :
-                          agent.check == .waiting ? .secondary : warning)
+                    badge("Active", color: accent)
                 }
                 .accessibilityElement(children: .combine)
                 .help("Active means ADR received a pre-tool check in the last 24 hours, not that every action is protected.")

@@ -131,6 +131,8 @@ def _upload(page, document):
     page.get_by_role("heading", name="Setup & settings", exact=True).wait_for()
     expect(page.locator("#page")).to_have_attribute("aria-busy", "false")
     lists = page.locator('details[data-view-key="artifact-lists"]')
+    if not lists.locator("summary").is_visible():
+        page.locator("#settings-advanced-summary").click()
     if lists.get_attribute("open") is None:
         lists.locator("summary").click()
     with page.expect_file_chooser() as chosen:
