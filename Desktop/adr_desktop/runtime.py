@@ -5,6 +5,7 @@ import secrets
 import sys
 import threading
 import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from . import __version__
@@ -15,6 +16,7 @@ from .detection.inline.feed.api_v1 import compile_generation
 from .detection.operation import project_path
 from .evaluate import VaultGuard
 from .guard import GUARD_VERSION, publish_target, upgrade_guard
+from .hook_health import passive_health
 from .hooks import claude_failure_policy_installed, installed
 from .integrations.agents import HARNESS_LABELS, access_revision, configuration_path, configured, read_receipt
 from .native import NativeBridge
@@ -409,6 +411,8 @@ class Runtime:
         except (OSError, ValueError):
             bridge_ready = False
         connections = {}
+        now = datetime.now(timezone.utc)
+        recent = (now - timedelta(days=1)).isoformat(timespec="milliseconds")
         driver = getattr(self, "integration_driver", None) or NativePluginDriver()
         for harness in HARNESS_LABELS:
             try:
@@ -430,8 +434,16 @@ class Runtime:
             except (OSError, ValueError, KeyError):
                 repair = True
             installed_hook = installed(harness, state_dir=self.state_dir)
+            installed_at = (receipt or {}).get("updated_at") or ""
+            # Bound the passive lookup to the existing hook_recent timestamp index.
+            last_pre = self.store.one(
+                "SELECT timestamp FROM hook_events WHERE harness=? AND phase='pre' AND timestamp>? "
+                "ORDER BY timestamp DESC LIMIT 1", (harness, max(recent, installed_at)),
+            ) if installed_hook and isinstance(installed_at, str) else None
             principal = principal or {}
             connections[harness] = {
+                "harness": harness, "name": HARNESS_LABELS[harness],
+                "last_pre": last_pre["timestamp"] if last_pre else None,
                 "available": available, "installed": installed_hook,
                 "read_test": self.read_test.result(harness) if installed_hook else None,
                 "needs_repair": repair,
@@ -439,7 +451,7 @@ class Runtime:
                 "managed": bool(receipt and receipt.get("status") == "configured"),
                 "last_event": self.store.one(
                     "SELECT timestamp,decision FROM hook_events WHERE harness=? AND timestamp>=? "
-                    "ORDER BY id DESC LIMIT 1", (harness, (receipt or {}).get("updated_at", "")),
+                    "ORDER BY id DESC LIMIT 1", (harness, installed_at),
                 ),
                 "context_connected": principal.get("history_scope") in ("device", "project"),
                 "vault_connected": principal.get("kind") == "agent",
@@ -447,6 +459,18 @@ class Runtime:
                 "automatic": principal.get("approval_mode") == "automatic",
                 "project": principal.get("project", ""),
             }
+            hook = connections[harness]
+            hook["output_check"] = installed(harness, phase="post", state_dir=self.state_dir)
+            hook["prompt_check"] = installed(harness, phase="prompt", state_dir=self.state_dir)
+            hook["needs_update"] = (
+                repair or (installed_hook and not hook["managed"]) or not bridge_ready
+                or (harness == "claude" and not claude_failure_policy_installed(self.state_dir))
+                or (harness in ("claude", "codex") and not hook["prompt_check"])
+                or (harness != "copilot" and not hook["output_check"])
+            )
+            hook["health"] = passive_health(
+                hook, enabled=self.policy["enabled"], receipt=receipt or {}, now=now,
+            )
         return {
             "version": __version__,
             "build": self.build,
@@ -469,26 +493,12 @@ class Runtime:
             },
             "threats": self.threats.summary(),
             "reviews": self.reviews.summary(),
-            "hooks": [
-                {
-                    "harness": harness,
-                    "name": name,
-                    **connections[harness],
-                    "output_check": installed(harness, phase="post", state_dir=self.state_dir),
-                    "prompt_check": installed(harness, phase="prompt", state_dir=self.state_dir),
-                    "needs_update": connections[harness]["needs_repair"]
-                    or (connections[harness]["installed"] and not connections[harness]["managed"])
-                    or not bridge_ready
-                    or (harness == "claude" and not claude_failure_policy_installed(self.state_dir))
-                    or (harness in ("claude", "codex")
-                        and not installed(harness, phase="prompt", state_dir=self.state_dir))
-                    or (
-                        harness != "copilot"
-                        and not installed(harness, phase="post", state_dir=self.state_dir)
-                    ),
-                }
-                for harness, name in HARNESS_LABELS.items()
-            ],
+            "hooks": list(connections.values()),
+            "update_idle": (
+                not self.hook_approvals.pending and not self.read_test.run and not self.reviews.active
+                and not self.enrollment_lock.locked() and not self.vault_migration_lock.locked()
+                and not self.store.hooks_active(time.time() - 300)
+            ),
             "vault_available": self.native.connected,
             "prompt_blocks": self.store.one("SELECT count(*) AS n FROM prompt_blocks")["n"],
             "pending": self.store.one("SELECT count(*) AS n FROM broker_requests WHERE state='pending'")["n"],

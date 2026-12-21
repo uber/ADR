@@ -24,6 +24,8 @@ class SessionsNative:
     connected = True
 
     def call(self, operation, arguments=None, timeout=30):
+        if operation == "update_status":
+            return {"available": False}
         if operation in ("login_status", "set_login"):
             return {"available": True, "enabled": False, "requires_approval": False}
         raise AssertionError(f"Sessions must not call native operations: {operation}")

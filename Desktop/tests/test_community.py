@@ -222,3 +222,65 @@ def test_a_contradictory_read_is_not_a_pass(client, runtime, owner):
     with pytest.raises(ValueError, match="not verified"):
         check.finish("codex", run["id"], check.run["code"], True)
     assert check.result("codex") is None and not check.overlay.exists()
+
+
+def test_normal_pre_tool_activity_replaces_onboarding_test(client, runtime, owner, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+
+    def health():
+        row = next(
+            h for h in client.get("/api/status", headers=owner).json()["hooks"] if h["harness"] == "codex"
+        )
+        return row["health"]
+
+    assert health() == "disconnected"
+    change(client, runtime, owner)
+    assert health() == "waiting"
+    assert runtime.read_test.run is None
+    now = datetime.now(timezone.utc)
+    monkeypatch.setattr("adr_desktop.api.utcnow", lambda: (now - timedelta(days=2)).isoformat())
+    headers = {"Authorization": "Bearer " + runtime.hook_token}
+    event = {"harness": "codex", "decision": "pass", "reason": "Synthetic", "tool": "Read"}
+    assert client.post("/api/hooks/events", headers=headers, json=event).status_code == 200
+    assert health() == "waiting"
+    monkeypatch.setattr("adr_desktop.api.utcnow", lambda: datetime.now(timezone.utc).isoformat())
+    assert (
+        client.post("/api/hooks/events", headers=headers, json={**event, "phase": "post"}).status_code == 200
+    )
+    assert health() == "waiting"
+    assert client.post("/api/hooks/events", headers=headers, json=event).status_code == 200
+    assert health() == "active"
+    assert runtime.read_test.run is None and not runtime.store.settings()["recording"]
+    assert client.patch("/api/protection", headers=owner, json={"enabled": False}).status_code == 200
+    assert health() == "paused"
+    assert client.patch("/api/protection", headers=owner, json={"enabled": True}).status_code == 200
+    change(client, runtime, owner)
+    assert health() == "restart"
+    assert (
+        client.post("/api/hooks/events", headers=headers, json={**event, "decision": "deny"}).status_code
+        == 200
+    )
+    assert health() == "active"
+
+
+def test_activity_expires_and_does_not_override_repair_or_unavailable():
+    from datetime import datetime, timedelta, timezone
+
+    from adr_desktop.hook_health import passive_health
+
+    now = datetime.now(timezone.utc)
+    receipt = {"updated_at": (now - timedelta(days=3)).isoformat()}
+    hook = dict(
+        installed=True, available=True, needs_repair=False, needs_update=False, last_pre=now.isoformat()
+    )
+
+    def health(**changes):
+        return passive_health({**hook, **changes}, enabled=True, receipt=receipt, now=now)
+
+    assert health() == "active"
+    assert health(needs_repair=True) == "repair"
+    assert health(needs_update=True) == "update"
+    assert health(available=False) == "unavailable"
+    assert health(last_pre=(now - timedelta(hours=25)).isoformat()) == "waiting"
+    assert health(last_pre=(now + timedelta(minutes=1)).isoformat()) == "waiting"
+    assert health(last_pre="invalid") == "waiting"

@@ -208,7 +208,7 @@ jobs:
           ADR_ARCH: ${{ matrix.arch }}
         run: |
           test "$(uname -m)" = "$ADR_ARCH"
-          uv run --locked python scripts/build_macos.py \
+          uv run --locked python scripts/build_macos.py --check-updater \
             --build-number "$ADR_BUILD_NUMBER" --source-revision "$ADR_SOURCE_REVISION"
       - name: Archive with executable permissions and verify the restored app
         env:

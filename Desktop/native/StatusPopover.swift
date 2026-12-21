@@ -4,13 +4,15 @@ enum MenuAction {
     enum Page: String {
         case insights = "/", settings = "/settings", protection = "/protection", vault = "/credentials"
     }
-    case open(Page), capture(Bool), restart, quit, dismiss
+    case open(Page), capture(Bool), checkUpdates, restart, quit, dismiss
 }
 
 final class MenuModel: ObservableObject {
     enum CaptureChange { case idle, updating, failed }
     @Published var status: MenuStatus = .starting
     @Published var captureChange: CaptureChange = .idle
+    @Published var updatesAvailable = false
+    @Published var readyBuild: String?
 }
 
 struct StatusPopover: View {
@@ -32,6 +34,10 @@ struct StatusPopover: View {
                 Divider()
                 agents(snapshot.agents)
                 controls(snapshot)
+                if let build = model.readyBuild {
+                    Label("Build \(build) ready · Restarts when idle", systemImage: "arrow.down.circle")
+                        .font(.callout).foregroundColor(accent)
+                }
                 Button { perform(.open(.insights)) } label: {
                     Label("Open ADR Insights", systemImage: "arrow.up.right.square")
                         .fontWeight(.semibold).frame(maxWidth: .infinity)
@@ -90,6 +96,9 @@ struct StatusPopover: View {
                     Text("ADR Desktop · Build \(build)")
                     Divider()
                 }
+                if model.updatesAvailable && model.readyBuild == nil {
+                    Button("Check for Updates…") { perform(.checkUpdates) }
+                }
                 Button("Restart local service") { perform(.restart) }
                 Divider()
                 Button("Quit ADR") { perform(.quit) }.keyboardShortcut("q")
@@ -118,10 +127,11 @@ struct StatusPopover: View {
                     agentMark(agent)
                     Text(agent.name).fontWeight(.medium)
                     Spacer()
-                    badge(agent.check.rawValue, color: agent.check == .passed ? accent :
-                          agent.check == .untested ? .secondary : warning)
+                    badge(agent.check.rawValue, color: agent.check == .active ? accent :
+                          agent.check == .waiting ? .secondary : warning)
                 }
                 .accessibilityElement(children: .combine)
+                .help("Active means ADR received a pre-tool check in the last 24 hours, not that every action is protected.")
             }
         }
         .padding(.horizontal, 2)

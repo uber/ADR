@@ -34,6 +34,8 @@ class SyntheticNative:
         self.storage_errors = {}
 
     def call(self, operation, arguments=None, timeout=30):
+        if operation == "update_status":
+            return {"available": False}
         if operation == "environment_prompt_store":
             self.environment_entries[arguments["id"]] = dict(arguments)
             self.local_ids.add(arguments["id"])

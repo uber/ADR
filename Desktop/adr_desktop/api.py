@@ -70,6 +70,11 @@ class PolicySettings(Input):
     enabled: bool | None = None
 
 
+class UpdatePreferences(Input):
+    channel: Literal["stable", "preview"]
+    mode: Literal["manual", "notify", "automatic"]
+
+
 class Credential(Input):
     name: str = Field(min_length=1, max_length=80)
     origin: str = Field(max_length=512)
@@ -1271,6 +1276,25 @@ def create_app(runtime) -> FastAPI:
         if not runtime.native.connected:
             return {"available": False, "enabled": False}
         return await run_in_threadpool(runtime.native.call, "login_status")
+
+    @app.get("/api/native/updates", dependencies=[Depends(require_owner)])
+    def updates():
+        if not runtime.native.connected:
+            return {"available": False}
+        return runtime.native.call("update_status")
+
+    @app.post("/api/native/updates", dependencies=[Depends(require_owner)])
+    def update_preferences(body: UpdatePreferences):
+        result = runtime.native.call("update_preferences", body.model_dump())
+        if result.get("available") is not True:
+            raise HTTPException(409, "Updater unavailable or busy. No preferences changed.")
+        return result
+
+    @app.post("/api/native/updates/check", dependencies=[Depends(require_owner)])
+    def check_updates(_body: Input):
+        if runtime.native.call("update_check").get("accepted") is not True:
+            raise HTTPException(409, "Updater unavailable or already checking. Try again later.")
+        return {"accepted": True}
 
     @app.post("/api/native/login", dependencies=[Depends(require_owner)])
     async def set_login(body: Approval):

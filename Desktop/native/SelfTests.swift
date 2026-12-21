@@ -11,6 +11,7 @@ enum NativeSelfTests {
     }
     static func run() throws {
         try menuStatus()
+        try updatePolicy()
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         let epoch = now.timeIntervalSince1970
         try require(ToolApprovalClock.deadline(expiresAt: epoch - 1, now: now) == nil)
@@ -85,10 +86,44 @@ enum NativeSelfTests {
         try LocalVaultSelfTests.run()
     }
 
+    private static func updatePolicy() throws {
+        #if ADR_SPARKLE
+        // The Sparkle delegate methods are optional ObjC selectors. A typo could
+        // otherwise silently disable channel validation or the idle-install gate.
+        for name in ["feedURLStringForUpdater:", "updater:shouldProceedWithUpdate:updateCheck:error:",
+                     "updater:willInstallUpdateOnQuit:immediateInstallationBlock:"] {
+            try require(ADRUpdates.instancesRespond(to: NSSelectorFromString(name)))
+        }
+        #endif
+        let base = "https://github.com/uber/ADR/releases/download"
+        let arch = UpdateChannel.architecture
+        let url = URL(string: "\(base)/desktop-preview-21/ADR-Community-macos-\(arch).zip")
+        let channel = UpdateChannel.preview
+        try require(channel.feed == "\(base)/desktop-updates/preview-\(arch).xml")
+        try require(channel.accepts(version: "21", url: url, current: 20))
+        try require(!UpdateChannel.stable.accepts(version: "21", url: url, current: 20))
+        try require(!channel.accepts(version: "21", url: url, current: 21))
+        try require(!channel.accepts(version: "21", url: url, current: 22))
+        try require(!channel.accepts(version: "22", url: url, current: 20))
+        try require(!channel.accepts(version: "21", url: URL(string: "https://example.org/app.zip"), current: 20))
+        let idle: [String: Any] = ["running": true, "pending": 0, "update_idle": true,
+                                   "collector": ["phase": "idle", "inventory_phase": "idle"]]
+        try require(ADRUpdates.safeToRestart(idle, idle: 300))
+        try require(!ADRUpdates.safeToRestart(idle, idle: 299))
+        try require(!ADRUpdates.safeToRestart(idle, idle: .infinity))
+        try require(!ADRUpdates.safeToRestart([:], idle: 600))
+        for (field, value) in [("pending", 1 as Any), ("update_idle", false),
+                               ("collector", ["phase": "collecting", "inventory_phase": "idle"])] as [(String, Any)] {
+            var busy = idle
+            busy[field] = value
+            try require(!ADRUpdates.safeToRestart(busy, idle: 600))
+        }
+    }
+
     private static func menuStatus() throws {
         let hook: [String: Any] = [
             "harness": "claude", "name": "Claude Code", "installed": true,
-            "available": true, "needs_update": false, "read_test": ["stale": false],
+            "available": true, "needs_update": false, "health": "active", "last_pre": "2026-12-21T09:00:00Z",
         ]
         var status: [String: Any] = [
             "running": true, "pending": 1, "collector": ["recording": false, "phase": "idle"],
@@ -100,7 +135,7 @@ enum NativeSelfTests {
         }
         let ready = try snapshot()
         try require(ready.ruleLabel == "1 rule" && !ready.recording && !ready.captureIssue)
-        try require(ready.agents.first?.check == .passed)
+        try require(ready.agents.first?.check == .active)
         try require(MenuStatus.running(ready).barTitle == " ADR 1")
         try require(MenuStatus.running(ready).summary == "1 credential request pending")
         status["pending"] = 0
@@ -113,7 +148,8 @@ enum NativeSelfTests {
         let cases: [(String, Any, MenuSnapshot.Agent.Check)] = [
             ("needs_update", true, .update),
             ("available", false, .unavailable), ("needs_repair", true, .repair),
-            ("read_test", ["stale": true], .stale), ("read_test", NSNull(), .untested),
+            ("health", "restart", .restart), ("health", "waiting", .waiting),
+            ("last_pre", NSNull(), .waiting), ("health", "unknown", .waiting),
         ]
         for (field, value, expected) in cases {
             var modified = hook

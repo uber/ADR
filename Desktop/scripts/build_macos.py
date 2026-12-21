@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build a self-contained, ad-hoc-signed local macOS app. Does not publish or install hooks."""
+"""Build a manual preview or a Developer ID-signed, update-capable app. Never publish."""
 
 import argparse
 import os
@@ -13,6 +13,11 @@ import sysconfig
 import tempfile
 import tomllib
 from pathlib import Path
+
+if __package__:
+    from .sparkle import embed_sparkle, fetch_sparkle, update_metadata
+else:
+    from sparkle import embed_sparkle, fetch_sparkle, update_metadata
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -89,6 +94,9 @@ def run(*arguments):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--skip-python-build", action="store_true")
+    parser.add_argument("--check-updater", action="store_true", help="Link and test the updater in CI")
+    parser.add_argument("--sign-identity", help="Developer ID Application identity in the build keychain")
+    parser.add_argument("--update-public-key", help="Public Sparkle EdDSA key, never the private key")
     parser.add_argument("--build-number", type=int, default=1, help="Positive developer build number")
     parser.add_argument("--source-revision", help="Full Git SHA for a clean CI checkout")
     parser.add_argument(
@@ -96,6 +104,11 @@ def main():
         help="Build to a staging .app path without replacing the running application",
     )
     arguments = parser.parse_args()
+    signer = arguments.sign_identity
+    if signer is not None or arguments.update_public_key is not None:
+        if not (signer and signer.startswith("Developer ID Application: ") and arguments.update_public_key
+                and arguments.source_revision and not arguments.skip_python_build):
+            parser.error("Update builds require Developer ID, public key, source revision and a fresh core")
     try:
         identity = build_identity(arguments.build_number, arguments.source_revision)
     except ValueError as exc:
@@ -113,6 +126,9 @@ def main():
     machine = platform.machine()
     if machine not in ("arm64", "x86_64"):
         raise SystemExit("Unsupported macOS architecture")
+    if signer:
+        identity.update(update_metadata(machine, arguments.update_public_key))
+        identity["ADRBuildChannel"] = "distribution"
     if not arguments.skip_python_build:
         run(
             "/usr/bin/cc",
@@ -131,6 +147,7 @@ def main():
             "--noconfirm",
             "--clean",
             "--onedir",
+            *(["--codesign-identity", signer] if signer else []),
             "--name",
             "ADRCore",
             "--distpath",
@@ -175,6 +192,7 @@ def main():
                 "vault/LocalVaultSelfTests.swift",
                 "FileAccess.swift",
                 "MenuStatus.swift",
+                "Updates.swift",
                 "StatusPopover.swift",
                 "vault/Vault.swift",
                 "vault/EnvironmentVault.swift",
@@ -183,6 +201,22 @@ def main():
                 "main.swift",
             )
         ]
+        update_flags = []
+        if signer or arguments.check_updater:
+            framework = fetch_sparkle(Path(temporary) / "sparkle")
+            flags = ["-D", "ADR_SPARKLE", "-F", framework.parent]
+            if signer:
+                embed_sparkle(contents, framework, signer)
+                update_flags = [*flags, "-framework", "Sparkle", "-Xlinker", "-rpath",
+                                "-Xlinker", "@executable_path/../Frameworks"]
+            else:
+                # Exercise the actual framework and optional delegate selectors without
+                # shipping it in a preview or starting the updater on the CI worker.
+                probe = Path(temporary) / "check-updater"
+                run("xcrun", "swiftc", "-swift-version", "5", "-target",
+                    f"{machine}-apple-macosx13.0", *flags, "-framework", "Sparkle",
+                    "-Xlinker", "-rpath", "-Xlinker", framework.parent, *sources, "-o", probe)
+                run(probe, "--self-test")
         run(
             "xcrun",
             "swiftc",
@@ -203,6 +237,7 @@ def main():
             "ServiceManagement",
             "-framework",
             "CFNetwork",
+            *update_flags,
             *sources,
             "-o",
             binaries / "ADR",
@@ -225,9 +260,8 @@ def main():
         with (contents / "Info.plist").open("wb") as handle:
             plistlib.dump(info, handle)
         shutil.copy2(ROOT.parent / "LICENSE", resources / "LICENSE")
-        # Sign the native vault host and seal the local development bundle.
-        # Distribution releases need a Developer ID and notarization separately.
-        run("codesign", "--force", "--sign", "-", "--options", "runtime", app)
+        run("codesign", "--force", "--sign", signer or "-", "--options", "runtime",
+            *(["--timestamp"] if signer else []), app)
         run("codesign", "--verify", "--deep", "--strict", app)
         if target.exists():
             previous = target.with_name(f"{target.stem}.previous-{os.getpid()}.app")
@@ -237,7 +271,7 @@ def main():
             print(f"Previous local build preserved at {previous}")
         shutil.move(str(app), str(target))
     print(f"Built {target}")
-    print("Local developer build only; no PR, release, or hook installation was performed.")
+    print("Notarization required before distribution." if signer else "Local manual preview only.")
     return 0
 
 

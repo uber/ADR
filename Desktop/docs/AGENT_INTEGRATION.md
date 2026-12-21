@@ -36,10 +36,29 @@ explicitly requests **device-wide history and automatic use of all current and
 future variables**. Do not use that flag to refresh a scoped connection. The
 macOS app asks for native confirmation; headless CLI setup uses the owner capability.
 
+## Passive status
+
+ADR uses existing local pre-tool reports, independently of capture. It does not
+start a CLI or send a model request to determine activity. After connection,
+restart the agent, review its trust prompts and work normally.
+
+- **Active**: ADR received a pre-tool report for the agent after setup and within
+  the last 24 hours. This is not attestation of an individual process, project,
+  or enforcement of every operation. Post-tool activity alone doesn't count.
+- **Waiting for activity**: no recent pre-tool report. This is normal for an idle
+  agent. For an hour after reconfiguration, **Restart required** reminds you to
+  reload the plugin until activity is observed; ADR cannot detect a restart itself.
+- An unavailable CLI, a damaged or outdated integration, or paused file rules
+  takes precedence over observed activity. Review the corresponding setup row.
+
 ## Test protection
 
+This is an **optional diagnostic**, not an onboarding step. A successful guided
+check and ordinary hook activity are different measures.
+
 1. With ADR running and file rules enabled, restart the configured agent and
-   review its trust prompts. Click **Test protection** next to that agent.
+   review its trust prompts. Open **Setup & settings → Protection → Diagnostics**
+   and click **Test protection** for that agent.
 2. Copy the generated request into one fresh agent session. It asks for two
    separate reads of temporary synthetic files. The agent may send paths and test
    text to its provider and incur charges. ADR itself makes no inference request.

@@ -361,6 +361,9 @@ def connect(runtime, harness, *, allow_context, allow_credentials=False, driver=
                 # Remove only the older direct ADR entries, avoiding duplicate guards.
                 hooks.uninstall(harness, runtime.state_dir)
             record["status"] = "configured"
+            # Only activity after the plugin was installed belongs to this setup.
+            record["updated_at"] = utcnow()
+            record["reconfigured"] = previous.get("status") == "configured"
             atomic_json(receipt_file, record)
         except Exception:
             if created:

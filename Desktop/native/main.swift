@@ -49,6 +49,8 @@ final class LineFramer: @unchecked Sendable {
 @MainActor final class ADRApplication: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem!
     private let menuModel = MenuModel()
+    private let updates = ADRUpdates()
+    private var nativeRequests = 0
     private let popover = NSPopover()
     private var statusRequest: UUID?
     private var process: Process?
@@ -91,6 +93,8 @@ final class LineFramer: @unchecked Sendable {
         host.sizingOptions = [.standardBounds, .preferredContentSize]
         popover.contentViewController = host
         popover.behavior = .transient
+        updates.start()
+        menuModel.updatesAvailable = updates.status["available"] as? Bool == true
         launchCore()
         timer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.refreshStatus() }
@@ -118,6 +122,7 @@ final class LineFramer: @unchecked Sendable {
         popover.performClose(nil)
         switch action {
         case .open(let page): openPage(page)
+        case .checkUpdates: updates.check()
         case .restart: restartService()
         case .quit: quitApp()
         case .dismiss, .capture: break
@@ -215,7 +220,9 @@ final class LineFramer: @unchecked Sendable {
               let identifier = message["id"] as? String,
               let operation = message["operation"] as? String,
               let arguments = message["arguments"] as? [String: Any] else { return }
+        nativeRequests += 1
         func reply(_ result: Result<[String: Any], Error>) {
+            nativeRequests -= 1
             var response: [String: Any] = ["type": "native_response", "id": identifier]
             switch result {
             case .success(let value): response["ok"] = true; response["result"] = value
@@ -400,6 +407,12 @@ final class LineFramer: @unchecked Sendable {
             } catch { reply(.failure(ADRNativeError.rejected("unsupported_access_settings"))) }
         case "login_status":
             reply(.success(loginStatus()))
+        case "update_status":
+            reply(.success(updates.status))
+        case "update_preferences":
+            reply(.success(updates.configure(arguments) ? updates.status : ["accepted": false]))
+        case "update_check":
+            reply(.success(["accepted": updates.check()]))
         case "review_idle_status":
             let idle = CGEventSource.secondsSinceLastEventType(
                 .combinedSessionState, eventType: CGEventType(rawValue: UInt32.max)!
@@ -496,6 +509,10 @@ final class LineFramer: @unchecked Sendable {
                 self.updateMenu(.reconnecting); return
             }
             self.updateMenu(.running(snapshot))
+            if self.menuModel.readyBuild != self.updates.readyBuild {
+                self.menuModel.readyBuild = self.updates.readyBuild
+            }
+            self.updates.installIfIdle(value, nativeBusy: self.nativeRequests > 0 || self.popover.isShown)
         }
     }
 

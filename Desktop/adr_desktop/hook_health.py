@@ -1,10 +1,11 @@
-"""Explicit owner checks of plugin registration. No inference, trust edits or saved CLI output."""
+"""Passive activity and optional registration diagnostics. No inference or trust edits."""
 
 import os
 import subprocess
 import tempfile
 import threading
 import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from .agent_plugins import NativePluginDriver
@@ -15,6 +16,31 @@ from .integrations.agents import PLUGIN_NAME, bundle_root, configuration_path, c
 from .storage.files import read_private_json
 
 CODEX_EVENTS = {"preToolUse": "Before tool", "postToolUse": "After tool", "userPromptSubmit": "Prompt"}
+
+
+def passive_health(hook, *, enabled, receipt, now):
+    """Observed activity is not a guarantee that every tool is protected."""
+    if hook["needs_repair"]:
+        return "repair"
+    if not hook["installed"]:
+        return "disconnected" if hook["available"] else "missing"
+    if not hook["available"]:
+        return "unavailable"
+    if hook["needs_update"]:
+        return "update"
+    if not enabled:
+        return "paused"
+    try:
+        installed = datetime.fromisoformat(receipt["updated_at"]).astimezone(timezone.utc)
+        if hook["last_pre"]:
+            observed = datetime.fromisoformat(hook["last_pre"]).astimezone(timezone.utc)
+            if installed < observed <= now and now - observed <= timedelta(days=1):
+                return "active"
+        elif receipt.get("reconfigured") and installed <= now < installed + timedelta(hours=1):
+            return "restart"
+    except (KeyError, TypeError, ValueError, OverflowError):
+        pass
+    return "waiting"
 
 
 def diagnostic_env():

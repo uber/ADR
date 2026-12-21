@@ -20,9 +20,8 @@ native approval, so a changed feed cannot be overridden by a stale approval.
 Installing or updating the app does not install or trust any agent integration.
 Use **Setup & settings → Protection → Connect installed agents** or the [agent integration command](AGENT_INTEGRATION.md),
 then restart the agent. New plugins install hooks by default. Context and vault commands are optional.
-Use [Test protection](AGENT_INTEGRATION.md#test-protection) after restarting. A
-configuration file alone is not proof that a running session loaded the hook:
-ADR shows the last received hook report separately.
+[Passive status](AGENT_INTEGRATION.md#passive-status) updates as you work.
+A configuration file alone is not proof that a running session loaded the hook.
 
 ## Adapters
 
@@ -51,8 +50,8 @@ Disconnect keeps a recoverable copy of ADR's plugin.
 
 ## Check activation before relying on protection
 
-**Setup & settings → Protection** distinguishes a saved configuration from observed
-hook activity. These checks run only on request. Neither starts a model turn,
+**Setup & settings → Protection → Diagnostics** includes these optional checks.
+They run only on request. Neither starts a model turn,
 approves trust, nor automatically reinstalls an integration.
 
 - **Codex → Check trust** starts a bounded local app-server and requests
@@ -72,7 +71,7 @@ approves trust, nor automatically reinstalls an integration.
   can be refused until ADR is repaired or disconnected. Older hosts may ignore
   this option. It is not added to Codex or to other plugins.
 
-Restart the agent and use **Test protection** in a fresh session. A positive
+For troubleshooting, use [Test protection](AGENT_INTEGRATION.md#test-protection) in a fresh session. A positive
 registration check is not a successful enforcement test. Unknown status does not
 prove the agent is safe. If the app cannot start, see [offline disconnect](AGENT_INTEGRATION.md#disconnect-and-recovery).
 

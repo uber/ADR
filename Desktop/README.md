@@ -30,7 +30,10 @@ the distinction between a development artifact and a public release.
 - **Local capture** builds searchable history without installing an agent plugin.
 - **Protection → Connect** installs hooks for one agent, with no history search
   or credential use by default. **Manage access** lets you enable either later.
-  **Test protection** checks two harmless reads with your agent after restart.
+  Restart the agent, review trust, and use it normally. ADR shows recent hook
+  activity without asking you to run a test or enabling capture.
+- **Updates** shows your current version. [Signed distribution builds](docs/UPDATES.md)
+  offer manual, notification-only and automatic updates. CI previews remain manual.
 - **Security Center** on Overview links recent decisions to their source pages.
   **Preview recent matches** in the rule editor compares your proposed path with
   recorded paths from up to 100 pre-tool checks. This is a literal comparison,
@@ -291,7 +294,7 @@ open dist/ADR.app
 ```
 
 Click the **ADR** shield in the menu bar to see the local service, each agent’s
-read-test status, and pending credential requests. You can toggle local capture
+hook activity, and pending credential requests. You can toggle local capture
 without changing file protection. The gear opens **Setup & settings**; **…**
 shows the build number, restart, and quit. Choose **Open ADR Insights** to
 open the full workspace. Its private, one-time link authenticates the local
@@ -299,10 +302,10 @@ browser; there is no operator-token copy/paste step.
 
 1. In **Setup & settings → Protection**, choose **Connect** next to an agent.
    Leave optional access off. Equivalent CLI: `adr-desktop connect codex --protection-only`.
-2. Restart the agent and review its trust prompts. Use **Check trust** for Codex
-   or **Check activation** for opencode v2. Choose **Test protection**, then add
-   starter or individual rules in **File protection**. Test results apply
-   only to the two test reads; a configured plugin may not be loaded.
+2. Restart the agent, review its trust prompts and choose starter or individual
+   rules in **File protection**. **Active** means a pre-tool check reached ADR
+   within 24 hours, not that every operation is protected. Optional guided tests
+   and trust checks are under **Setup & settings → Protection → Diagnostics**.
 3. Optionally start **Local capture** to search existing logs yourself. To let an
    agent search them, separately enable **Search captured history** in **Manage access**.
 4. Optionally save a variable in **Credential vault** and allow it for a specific agent.

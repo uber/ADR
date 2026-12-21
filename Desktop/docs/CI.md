@@ -101,9 +101,11 @@ requirements are a separate launch decision.
 
 ## Updating a Community preview
 
-Updates are manual. ADR never checks for downloads in the background.
-The version row in **Setup & settings → App & local data** shows the running
-build number and short revision for CI builds. **View previews** opens GitHub
+These ad-hoc CI previews are manual. CI links and tests the Sparkle integration
+but does not embed a signing key or publish a feed. See [signed distribution
+updates](UPDATES.md) for the separate, opt-in update path.
+**Setup & settings → Updates** shows the running build number and short revision
+for CI builds. **View releases** opens GitHub
 in your browser. If no `desktop-preview-N` prerelease exists yet, use a green
 [CI preview](#trying-a-preview) or build from source.
 
@@ -117,7 +119,8 @@ in your browser. If no `desktop-preview-N` prerelease exists yet, use a green
    and previous app. Extract the ZIP, verify `codesign --verify --deep --strict ADR.app`,
    then replace the app at the same path. Do not bypass OS security restrictions.
 3. Open ADR, compare the build to `preview.json`, review configured permissions,
-   restart agents, complete any required trust prompts and repeat **Test protection**.
+   restart agents and complete any required trust prompts. Check the passive status
+   after using a tool. Guided diagnostics are optional.
    If necessary quit and replace the previous app. Do not restore stale access
    grants from backups or assume that a newer database supports downgrading.
 

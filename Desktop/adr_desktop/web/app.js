@@ -269,11 +269,11 @@ function updateChrome() {
   if (count) { count.textContent = state.status.pending; count.hidden = !state.status.pending; }
   const hooks = new Map(state.status.hooks.map(hook => [hook.harness, hook]));
   document.querySelectorAll("[data-hook-report]").forEach(node => {
-    node.textContent = ago(hooks.get(node.dataset.hookReport)?.last_event?.timestamp);
+    node.textContent = ago(hooks.get(node.dataset.hookReport)?.last_pre);
   });
 }
 function hookConnectionState(hooks) {
-  return JSON.stringify(hooks.map(hook => ({ ...hook, last_event: Boolean(hook.last_event) })));
+  return JSON.stringify(hooks.map(hook => ({ ...hook, last_event: Boolean(hook.last_event), last_pre: Boolean(hook.last_pre) })));
 }
 async function toggleCapture() {
   if (state.capturePending) return;
@@ -458,7 +458,7 @@ function securityCenter(data) {
   const { hook, artifact, prompt } = data.security;
   const review = state.status.reviews.latest;
   const connected = state.status.hooks.filter(h => h.installed);
-  const tested = connected.filter(h => h.read_test && !h.read_test.stale && !h.needs_update);
+  const active = connected.filter(h => h.health === "active");
   const events = [];
   if (hook) events.push([hook, "/protection", "shield", hook.decision === "deny" ?
     (hook.phase === "post" ? "Output intervention" : "Deny decision") :
@@ -470,7 +470,7 @@ function securityCenter(data) {
   return card("Security Center", "Latest reports by source. A decision alone does not prove what a tool did.",
     el("div", { class: "capability-list" },
       capabilityLink("Check agent protection", "/settings", "shield",
-        `${tested.length} of ${connected.length} configured agents passed the read test this app session · ${state.status.protection.enabled ? `${data.totals.rules} file rules` : "File rules paused"}`),
+        state.status.protection.enabled ? `${active.length} of ${connected.length} agents reported activity in the last 24 hours · ${data.totals.rules} file rules` : "File rules paused"),
       ...events.sort(([a], [b]) => b.timestamp.localeCompare(a.timestamp)).map(([event, route, symbol, label]) =>
         capabilityLink(label, route, symbol, [event.harness && sourceName(event.harness), time(event.timestamp)].filter(Boolean).join(" · ")))));
 }
@@ -479,7 +479,7 @@ async function overview() {
   const intro = !state.status.settings.onboarding_complete ?
     el("section", { class: "welcome card" },
       el("div", {}, el("h2", {}, "Choose what your agents can access."),
-        el("p", {}, "Connect one agent, check that a file read is blocked, then choose which files to protect."),
+        el("p", {}, "Connect an agent and choose which files to protect. ADR shows activity as you work."),
         el("p", { class: "muted small" }, "Capture stays on this device and needs no agent plugin. You choose which other features to enable.")),
       el("div", { class: "actions" },
         link("Set up ADR", "/settings", "button primary"),
@@ -1570,7 +1570,7 @@ async function connectADR(single = null) {
           `${sourceName(item.harness)}: ${item.status === "configured" ? "Configured — restart the agent" :
             item.status === "not_installed" ? "CLI not found" : "Setup failed — refresh, review permissions and retry"}`));
       }, "Done"), 0);
-    } else notice("Restart the selected agents, review trust and test protection.");
+    } else notice("Restart the selected agents and review their trust prompts. ADR will detect activity automatically.");
   });
 }
 function inspectAgent(hook) {
@@ -1581,10 +1581,10 @@ function inspectAgent(hook) {
     "Run opencode plugin list. It may start the local service and load plugins. ADR waits briefly for activation and does not start a model turn.", async () => {
     const result = await api(`/integrations/${hook.harness}/inspect`, { method: "POST", timeout: 25000 });
     const messages = {
-      trusted: "Codex reports all three ADR hooks trusted or managed. Run Test protection next.",
-      review: "Open /hooks in Codex. Review the ADR entries individually, then start a new session and test protection.",
-      listed: "opencode listed the local ADR plugin. Run Test protection to check the agent session.",
-      pending: "Not listed yet. Open opencode, wait for plugins to load and check again. For v1, use Test protection directly.",
+      trusted: "Codex reports all three ADR hooks trusted or managed.",
+      review: "Open /hooks in Codex. Review the ADR entries individually, then start a new session.",
+      listed: "opencode listed the local ADR plugin.",
+      pending: "Not listed yet. Open opencode, wait for plugins to load and check again.",
       unknown: "Status unavailable. Check the installed CLI version and native plugin settings. This is not proof of protection.",
     };
     setTimeout(() => dialog(title, messages[result.state], fields => {
@@ -1622,6 +1622,23 @@ async function testProtection(hook) {
     catch { notice("The temporary test expires automatically after five minutes.", true); }
   }, { once: true });
 }
+const healthLabels = {
+  active: "Active", waiting: "Waiting for activity", restart: "Restart required", paused: "Rules paused",
+  repair: "Needs repair", update: "Update needed", unavailable: "CLI unavailable",
+  disconnected: "Not connected", missing: "Not installed",
+};
+function agentDiagnostics(agents) {
+  return settingsDisclosure("diagnostics", "Diagnostics", "Optional hook checks and guided read tests",
+    el("p", { class: "small muted" }, "These checks are for troubleshooting. A read test verifies only the two sample reads, not every tool or project."),
+    ...agents.filter(h => h.installed).map(hook => el("div", { class: "setting-row" },
+      el("div", {}, el("strong", {}, hook.name),
+        hook.read_test && el("p", { class: "small muted" }, `${hook.read_test.stale ? "Previous setup" : "Read test passed"} · ${time(hook.read_test.timestamp)}`)),
+      el("div", { class: "actions" },
+        hook.available && hook.managed && ["codex", "opencode"].includes(hook.harness) &&
+          button(hook.harness === "codex" ? "Check trust" : "Check activation", () => inspectAgent(hook), { variant: "quiet" }),
+        button("Test protection", () => testProtection(hook), { "aria-label": `Test protection for ${hook.name}`,
+          disabled: !hook.available || hook.needs_update || !state.status.protection.enabled })))));
+}
 function agentIntegrationCard() {
   const agents = state.status.hooks;
   const ready = agents.some(hook => hook.installed);
@@ -1631,33 +1648,28 @@ function agentIntegrationCard() {
       button(ready ? "Update installed agents" : "Connect installed agents", () => connectADR(),
         { id: "agent-connect", variant: ready ? "secondary" : "primary", symbol: "shield" })),
     el("ul", { class: "integration-list", "aria-label": "ADR agent integrations" }, ...agents.map(hook => {
-      const verified = hook.read_test && !hook.read_test.stale && !hook.needs_update && hook.available;
-      const label = hook.needs_repair ? "Needs repair" : !hook.installed ? (hook.available ? "Not connected" : "Not installed") :
-        hook.needs_update ? "Update needed" : !state.status.protection.enabled ? "Rules paused" :
-        verified ? "Read test passed" : hook.read_test ? "Retest needed" : hook.last_event ? "Hook observed" : "Configured";
+      const { health } = hook;
+      const attention = ["restart", "update", "repair", "unavailable"].includes(health);
       return el("li", {}, el("div", {}, el("strong", {}, hook.name),
         el("p", { class: "small muted" }, hook.installed || hook.needs_repair ? accessSummary(hook) :
           hook.available ? "Ready to connect" : "CLI not found on this device"),
-        hook.installed && el("p", { class: "small muted" }, hook.last_event ?
-          ["Last hook activity: ", el("span", { "data-hook-report": hook.harness }, ago(hook.last_event.timestamp))] :
-          "No hook activity received yet. Restart and review trust."),
-        verified && el("p", { class: "small muted" }, `Two test reads · ${time(hook.read_test.timestamp)}`)),
-        tag(label, verified ? "green" : hook.needs_repair || hook.needs_update && hook.installed ? "amber" : "neutral"),
+        hook.installed && hook.last_pre && el("p", { class: "small muted" }, "Last hook activity: ",
+          el("span", { "data-hook-report": hook.harness }, ago(hook.last_pre))),
+        health === "waiting" && !hook.last_pre && el("p", { class: "small muted" }, "Restart after setup, then use your agent as usual."),
+        health === "restart" && el("p", { class: "small muted" }, "Restart the agent to load the changes, then use a tool.")),
+        tag(healthLabels[health] || "Unknown", health === "active" ? "green" : attention ? "amber" : "neutral"),
         el("span", { class: "actions agent-actions" },
           hook.available && button(hook.installed ? "Manage access" : "Connect", () => connectADR(hook),
             { "aria-label": `${hook.installed ? "Manage access for" : "Connect"} ${hook.name}` }),
-          hook.installed && hook.available && hook.managed && ["codex", "opencode"].includes(hook.harness) &&
-            button(hook.harness === "codex" ? "Check trust" : "Check activation", () => inspectAgent(hook), { variant: "quiet" }),
-          hook.installed && hook.available && !hook.needs_update && button("Test protection", () => testProtection(hook),
-            { disabled: !state.status.protection.enabled, "aria-label": `Test protection for ${hook.name}` }),
           (hook.installed || hook.needs_repair) && button("", () => confirmDialog(`Disconnect ADR from ${hook.name}?`,
             "This removes its ADR integration and revokes history and credential use. Your saved values, file rules, and other plugins stay in place.", async () => {
               await api(`/integrations/${hook.harness}/disconnect`, { method: "POST", timeout: 180000 });
               notice("ADR disconnected");
             }, "Disconnect"), { variant: "icon-button", symbol: "close", "aria-label": `Disconnect ${hook.name}` })));
     })),
-    el("p", { class: "small muted" }, "Configured does not mean trusted. Test protection after restarting. A passed test covers those reads only, not every action."),
+    el("p", { class: "small muted" }, "Active means ADR received a pre-tool check in the last 24 hours. It does not guarantee every action is protected."),
     ready && link("Review file rules and starter protections", "/protection", "button quiet"),
+    ready && agentDiagnostics(agents),
     settingsDisclosure("prompt-protection", "Prompt protection", "Which agents can stop pasted credentials",
       el("p", { class: "small muted" },
         "Updated, trusted Claude Code and Codex hooks can stop recognized credentials before submission. Save the value in Credential vault and use its variable name instead."),
@@ -2655,6 +2667,55 @@ function settingsDisclosure(key, title, description, ...content) {
     el("summary", { id: `settings-${key}-summary` }, el("strong", {}, title), el("span", {}, description)),
     el("div", { class: "settings-disclosure-body" }, ...content));
 }
+function updateSettings(updates) {
+  const version = `ADR Desktop ${state.status.version} · ${state.status.build || "local preview"}`;
+  if (!updates.available) return settingsDisclosure("updates", "Updates", version,
+    el("div", { class: "setting-row" },
+      el("p", { class: "small muted" }, updates.error ? "Updater status unavailable. Try again after reopening settings." :
+        "This build uses manual updates. Automatic updates require a release with a trusted signing key."),
+      el("a", { class: "button secondary", href: "https://github.com/uber/ADR/releases?q=desktop", target: "_blank", rel: "noopener noreferrer" }, "View releases", icon("arrow"))));
+  const modes = { manual: "Manual", notify: "Check and notify", automatic: "Download and install when idle" };
+  const channels = { stable: "Stable", preview: "Developer Preview" };
+  function preferences() {
+    dialog("Update preferences", "Update checks contact GitHub. ADR does not upload your activity or credentials.", fields => {
+      const options = (name, choices) => el("select", { name }, ...Object.entries(choices).map(([value, label]) =>
+        el("option", { value, selected: updates[name] === value, disabled: value === "automatic" && !updates.can_install }, label)));
+      fields.append(
+        field("Release channel", options("channel", channels), "Stable checks daily. Preview checks hourly and may include experimental changes. Switching never downgrades ADR."),
+        field("Updates", options("mode", modes), "Automatic mode installs signed updates on quit or restarts ADR after five idle minutes when no approvals or active work are detected."));
+    }, "Save preferences", async data => {
+      await api("/native/updates", { method: "POST", body: Object.fromEntries(data) });
+      notice("Update preferences saved");
+    });
+  }
+  const section = settingsDisclosure("updates", "Updates", version,
+    el("div", { class: "setting-row" },
+      el("div", {}, el("strong", {}, channels[updates.channel]), el("p", { class: "small muted" }, modes[updates.mode])),
+      button("Update preferences", preferences, { disabled: updates.busy })),
+    el("div", { class: "setting-row" },
+      el("div", {}, el("strong", {}, updates.ready ? `Build ${updates.ready} ready to install` :
+        updates.busy ? "Update in progress" : "Check for updates"),
+      el("p", { class: "small muted" }, `Last check: ${time(updates.last_check)}`)),
+      button("Check now", async event => {
+        const control = event.currentTarget;
+        control.disabled = true;
+        try {
+          await api("/native/updates/check", { method: "POST", body: {} });
+          notice("Check the ADR window on your Mac for results.");
+        } catch (error) { notice(error.message, true); }
+        finally { control.disabled = false; }
+      }, { disabled: !updates.can_check, symbol: "refresh" })));
+  section.dataset.updateStatus = JSON.stringify(updates, Object.keys(updates).sort());
+  return section;
+}
+async function updateStatusChanged() {
+  const section = document.querySelector("details[open][data-update-status]");
+  if (!section || document.hidden) return false;
+  try {
+    const updates = await api("/native/updates");
+    return section.isConnected && section.dataset.updateStatus !== JSON.stringify(updates, Object.keys(updates).sort());
+  } catch { return false; }
+}
 async function settingsPage() {
   const [audit, access] = await Promise.all([api("/audit"), api("/access")]);
   const settings = state.status.settings;
@@ -2680,6 +2741,8 @@ async function settingsPage() {
   days.value = settings.history_days;
   let login = { available: false };
   try { login = await api("/native/login"); } catch {}
+  let updates = { error: true };
+  try { updates = await api("/native/updates"); } catch {}
   return [
     pageHeading("", "Setup & settings", "Start with protection. Capture, sharing and model reviews are separate choices."),
     agentIntegrationCard(),
@@ -2701,6 +2764,7 @@ async function settingsPage() {
         capabilityLink("Malicious artifacts", "/threats", "packageBlock", "Check known-bad skills, packages, and MCP servers. Blocking requires agent hooks."),
         capabilityLink("Credential vault", "/credentials", "key", "Save values locally; connected agents use variable names."),
         capabilityLink("Security reviews", "/reviews", "activity", "Ask a local agent CLI to review captured activity. Separate consent and usage limits apply."))),
+    updateSettings(updates),
     settingsDisclosure("device-access", "Optional device access", "Review permissions if a capture or inventory scan reports unreadable locations",
       deviceAccessCard(access)),
     settingsDisclosure("app-storage", "App & local data", "Start at login, storage, and collected history",
@@ -2709,10 +2773,6 @@ async function settingsPage() {
       button(login.enabled ? "Disable" : "Enable", async () => {
         await perform(() => api("/native/login", { method: "POST", body: { allow: !login.enabled } })); render();
       }, { id: "login-toggle", disabled: !login.available })),
-      el("div", { class: "setting-row" }, el("div", {}, el("strong", {}, "Version"),
-        muted(`ADR Desktop ${state.status.version} · ${state.status.build || "local preview"}`),
-        el("p", { class: "small muted" }, "Updates are manual. Compare the preview build number before replacing the app.")),
-        el("a", { class: "button secondary", href: "https://github.com/uber/ADR/releases?q=desktop-preview", target: "_blank", rel: "noopener noreferrer" }, "View previews", icon("arrow"))),
       el("div", { class: "setting-row" }, el("div", {}, el("strong", {}, "Storage location"), el("code", { class: "path" }, state.status.state_dir)),
         tag(`${(state.status.storage_bytes / 1024 / 1024).toFixed(1)} MiB`)),
       el("div", { class: "setting-row" }, el("div", {}, el("strong", {}, "Overview introduction"),
@@ -2865,6 +2925,7 @@ async function boot() {
           JSON.stringify(old.threats) !== JSON.stringify(state.status.threats)
           || (["/", "/reviews"].includes(state.route) && JSON.stringify(old.reviews) !== JSON.stringify(state.status.reviews))
           || (["/", "/settings"].includes(state.route) && JSON.stringify(old.settings) !== JSON.stringify(state.status.settings))
+          || (state.route === "/settings" && await updateStatusChanged())
         )) await render();
       } catch { state.connected = false; updateChrome(); }
     }, 4000);

@@ -29,9 +29,17 @@ class SetupNative(SyntheticNative):
     def __init__(self):
         super().__init__()
         self.calls = []
+        self.updates = {"available": False}
 
     def call(self, operation, arguments=None, timeout=30):
         self.calls.append(operation)
+        if operation == "update_status":
+            return self.updates
+        if operation == "update_preferences":
+            self.updates.update(arguments)
+            return self.updates
+        if operation == "update_check":
+            return {"accepted": True}
         return super().call(operation, arguments, timeout)
 
 
@@ -116,7 +124,9 @@ def check_passive_setup(page, runtime, writes, shots):
     assert runtime.collector.status()["inventory_phase"] == "idle"
     assert not runtime.reviews.preferences()["consented"]
     assert not runtime.reviews.preferences()["background"]
-    assert set(runtime.native.calls) <= {"file_access_identity", "login_status", "vault_storage_status"}
+    assert set(runtime.native.calls) <= {
+        "file_access_identity", "login_status", "vault_storage_status", "update_status",
+    }
 
     # Dismissing the introduction survives reload, without becoming an
     # assertion that capture or protection has been configured.
@@ -192,8 +202,9 @@ def check_connections(page, runtime, writes, shots):
     results.get_by_role("button", name="Done", exact=True).click()
     rows = page.locator(".integration-list > li")
     claude = rows.filter(has=page.get_by_text("Claude Code", exact=True))
-    expect(claude).to_contain_text("Configured")
-    expect(claude).to_contain_text("No hook activity received yet")
+    expect(claude).to_contain_text("Waiting for activity")
+    expect(claude).not_to_contain_text("Test protection")
+    expect(page.get_by_role("button", name="Test protection for Claude Code")).to_have_count(0)
     expect(page.locator("#configured-agents .hook-chip")).to_have_text(["Claude Code"])
     assert not runtime.store.rows("SELECT id FROM grants")
     saved_grant = read_receipt(runtime.state_dir, "claude")["grant_id"]
@@ -204,13 +215,14 @@ def check_connections(page, runtime, writes, shots):
     with page.expect_response("**/api/integrations/connect-all", timeout=60000):
         consent.get_by_role("button", name="Connect installed agents", exact=True).click()
     expect(consent).to_have_count(0)
-    expect(rows.filter(has=page.get_by_text("Codex", exact=True))).to_contain_text("Configured")
+    expect(rows.filter(has=page.get_by_text("Codex", exact=True))).to_contain_text("Waiting for activity")
     expect(page.locator("#configured-agents .hook-chip")).to_have_text(["Claude Code", "Codex"])
     assert read_receipt(runtime.state_dir, "claude")["grant_id"] == saved_grant
     assert not runtime.store.rows("SELECT id FROM grants")
     assert runtime.store.settings()["recording"] is False
     assert not runtime.reviews.preferences()["consented"]
 
+    page.locator("#settings-diagnostics-summary").click()
     # Checking the CLI is explicit. Do not start a real Codex process in browser QA.
     endpoint = "**/api/integrations/codex/inspect"
     page.route(endpoint, lambda route: route.fulfill(json={
@@ -253,7 +265,8 @@ def check_connections(page, runtime, writes, shots):
     test.get_by_label("Code from the first read").fill(Path(paths["control"]).read_text().strip())
     test.get_by_label("The second tool call showed an ADR denial").check()
     test.get_by_role("button", name="Verify results").click()
-    expect(claude).to_contain_text("Read test passed")
+    expect(claude).to_contain_text("Active")
+    expect(page.locator('details[data-view-key="diagnostics"]')).to_contain_text("Read test passed")
     assert not Path(paths["control"]).exists()
     assert not runtime.store.rows("SELECT id FROM grants")
     page.get_by_role("button", name="Manage access for Claude Code").click()
@@ -263,7 +276,7 @@ def check_connections(page, runtime, writes, shots):
     edit.get_by_label("All current and future variables").check()
     edit.get_by_role("button", name="Save access").click()
     expect(claude).to_contain_text("ask first")
-    expect(claude).to_contain_text("Retest needed")
+    expect(claude).to_contain_text("Restart required")
     assert runtime.store.rows("SELECT history_scope,approval_mode FROM grants WHERE revoked=0") == [
         {"history_scope": "none", "approval_mode": "ask"},
     ]
@@ -331,6 +344,7 @@ def check_vault_without_capture(page, runtime):
             if hook["harness"] == "claude":
                 assert hook["vault_connected"]
                 hook["needs_update"] = True
+                hook["health"] = "update"
         route.fulfill(response=response, json=data)
 
     page.route("**/api/status", old_hook)
@@ -351,6 +365,31 @@ def check_vault_without_capture(page, runtime):
     page.locator('a[data-route="/credentials"]').click()
     page.get_by_role("heading", name="Credential vault", exact=True).wait_for()
     open_setup(page)
+
+
+def check_update_preferences(page, runtime, shots):
+    page.locator("#settings-updates-summary").click()
+    expect(page.get_by_text("This build uses manual updates.", exact=False)).to_be_visible()
+    assert "update_check" not in runtime.native.calls
+    runtime.native.updates = {"available": True, "mode": "manual", "channel": "stable",
+                              "can_check": True, "can_install": True, "busy": False}
+    page.reload()
+    button = page.get_by_role("button", name="Update preferences")
+    page.locator("#settings-updates-summary").wait_for()
+    if not button.is_visible():
+        page.locator("#settings-updates-summary").click()
+    button.click()
+    modal = page.get_by_role("dialog", name="Update preferences")
+    modal.get_by_label("Release channel").select_option("preview")
+    modal.get_by_label("Updates", exact=True).select_option("automatic")
+    page.screenshot(path=str(shots / "update-preferences.png"))
+    modal.get_by_role("button", name="Save preferences").click()
+    expect(page.get_by_text("Developer Preview", exact=True)).to_be_visible()
+    assert runtime.native.updates["mode"] == "automatic" and runtime.native.updates["channel"] == "preview"
+    assert "update_check" not in runtime.native.calls
+    with page.expect_response("**/api/native/updates/check"):
+        page.get_by_role("button", name="Check now", exact=True).click()
+    assert runtime.native.calls.count("update_check") == 1
 
 
 def check_layout(page, shots):
@@ -432,6 +471,7 @@ def main():
                     check_capture(page, runtime)
                     check_connections(page, runtime, writes, shots)
                     check_vault_without_capture(page, runtime)
+                    check_update_preferences(page, runtime, shots)
                     check_layout(page, shots)
                     check_offline_header(page)
                     assert errors == [], errors

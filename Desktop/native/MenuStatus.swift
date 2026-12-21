@@ -8,9 +8,9 @@ struct MenuSnapshot: Equatable {
             case unavailable = "CLI unavailable"
             case update = "Update needed"
             case paused = "Rules paused"
-            case untested = "Not tested"
-            case stale = "Retest needed"
-            case passed = "Read test passed"
+            case waiting = "Waiting for activity"
+            case restart = "Restart required"
+            case active = "Active"
         }
 
         let id: String
@@ -27,9 +27,9 @@ struct MenuSnapshot: Equatable {
             else if hook["available"] as? Bool != true { check = .unavailable }
             else if hook["needs_update"] as? Bool != false { check = .update }
             else if !rulesEnabled { check = .paused }
-            else if let test = hook["read_test"] as? [String: Any] {
-                check = test["stale"] as? Bool == false ? .passed : .stale
-            } else { check = .untested }
+            else if hook["health"] as? String == "restart" { check = .restart }
+            else if hook["health"] as? String == "active", hook["last_pre"] is String { check = .active }
+            else { check = .waiting }
         }
     }
 
