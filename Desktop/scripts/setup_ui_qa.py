@@ -92,6 +92,7 @@ def check_passive_setup(page, runtime, writes, shots):
     page.get_by_role("link", name="Set up ADR", exact=True).click()
     page.get_by_role("heading", name="Setup & settings", exact=True).wait_for()
     expect(page.get_by_role("heading", name="Protection", exact=True)).to_be_visible()
+    expect(page.locator("#page")).not_to_contain_text("Prompt protection")
     expect(page.locator(".topbar button")).to_have_count(0)
     expect(page.locator("#configured-agents")).to_have_text("Set up agent hooks")
     expect(page.locator(".local-note")).not_to_contain_text("Agent reviews")
@@ -109,6 +110,11 @@ def check_passive_setup(page, runtime, writes, shots):
         page.locator(f'a[data-route="{route}"]').click()
         page.get_by_role("heading", name=heading, exact=True).wait_for()
         expect(page.locator("#page")).to_have_attribute("aria-busy", "false")
+        if route == "/credentials":
+            help_panel = page.locator(".vault-support")
+            expect(help_panel.locator(".vault-support-body")).to_be_hidden()
+            help_panel.locator("summary").click()
+            expect(help_panel.get_by_text("trusted Claude Code and Codex", exact=False)).to_be_visible()
         if route in ("/protection", "/credentials"):
             expect(page.get_by_role("button", name="Connect installed agents", exact=True)).to_have_count(0)
             expect(page.locator(".connection-summary")).to_have_count(0)

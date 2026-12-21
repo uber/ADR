@@ -1533,7 +1533,7 @@ async function connectADR(single = null) {
   const project = el("input", { placeholder: "All projects", value: current.project || "", autocomplete: "off" });
   const named = variables.map(item => checkboxField(`$${item.env_name}`,
     el("input", { type: "checkbox", name: "variable", value: item.id, checked: current.credential_ids?.includes(item.id) }), item.name));
-  dialog(title, "Protection checks supported operations, outputs and prompts locally. You can change sharing later without reinstalling ADR.", fields => {
+  dialog(title, "ADR checks supported actions locally. Sharing history and credentials is optional.", fields => {
     if (!single) fields.append(el("div", { class: "access-group" }, ...detected.map(hook =>
       checkboxField(hook.name, el("input", { name: "agent", type: "checkbox", value: hook.harness, checked: true }),
         hook.installed || hook.needs_repair ? accessSummary(hook) : "New connection · protection only by default"))));
@@ -1682,11 +1682,6 @@ function agentIntegrationCard() {
     el("p", { class: "small muted" }, "Active means ADR received a pre-tool check in the last 24 hours. It does not guarantee every action is protected."),
     ready && link("Review file rules and starter protections", "/protection", "button quiet"),
     ready && agentDiagnostics(agents),
-    settingsDisclosure("prompt-protection", "Prompt protection", "Which agents can stop pasted credentials",
-      el("p", { class: "small muted" },
-        "Updated, trusted Claude Code and Codex hooks can stop recognized credentials before submission. Save the value in Credential vault and use its variable name instead."),
-      el("p", { class: "small muted" },
-        "Other agents can use ADR vault commands, but their prompt-submission paths are not protected by ADR yet.")),
     artifactListSettings());
 }
 async function protectionPage() {
@@ -2629,10 +2624,10 @@ async function credentialsPage() {
         el("p", {}, el("strong", {}, "What about JSON and SSH keys? "),
           "Multiline values work as environment text. Code can read and parse them. ADR does not yet create credential files or provide an SSH signing agent; a tool that needs a file or socket still needs an adapter."),
         el("p", {}, el("strong", {}, "Do I need hooks? "),
-          "The ADR plugin can include vault commands alongside hooks. Command output is filtered inside ADR. Blocking pasted prompts requires the plugin’s trusted Claude Code or Codex hook. Other agents can use vault commands without prompt blocking.",
+          "Vault commands work without prompt blocking. ADR filters command output locally.",
           !connected && " ", !connected && link("Set up agent protection", "/settings")),
         el("p", {}, el("strong", {}, "What if I paste a secret into a chat? "),
-          "Supported prompt hooks check saved values, common key formats, and explicit password assignments. On a match, submission stops and asks you to save the value here. ADR does not automatically import it or resubmit the prompt. Unlabeled, unfamiliar passwords cannot always be recognized."),
+          "Only updated, trusted Claude Code and Codex hooks can stop a prompt containing a recognized secret. ADR does not automatically import it or resubmit the prompt. Unlabeled, unfamiliar passwords cannot always be recognized. Use a variable name instead."),
         el("p", {}, el("strong", {}, "Can a program read the actual value? "),
           "Yes. Environment credentials are a compatibility feature. Output filtering reduces accidental exposure; it is not a sandbox against a program deliberately writing or transmitting a secret."),
         el("p", {}, el("strong", {}, "Do tool-output checks erase local logs? "),
