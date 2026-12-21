@@ -2,11 +2,51 @@
 
 ## Using the updater
 
-**Setup & settings → Updates** shows the running version. A developer CI build
-is ad-hoc signed and has no update trust root. It remains a [manual preview](CI.md#updating-a-community-preview).
-Install a signed distribution build once to enable the updater. Neither opening
-Settings nor connecting an agent opts you in. No GitHub CLI, repository token,
-QA relay or remote agent is needed to update a public distribution build.
+**Setup & settings → Updates** shows the running build. Checks are opt-in. Neither
+provider needs `gh`, a GitHub login, a repository token, a QA agent or a DevPod on the Mac.
+Local source builds without an update provider remain manual.
+
+## Developer Preview
+
+CI previews use GitHub's public HTTPS endpoints, not Sparkle. Install a CI preview
+with `ADRPreviewUpdates` once (builds through 21 cannot fetch it). Put `ADR.app` in
+a writable folder under your home directory such as `~/Applications`. Choose:
+
+- **Manual** (default): select **Check now** or **ADR → … → Check for Updates**.
+- **Check and notify**: check hourly and show availability in the menu and settings.
+- **Download and install when idle**: check hourly and stage an eligible build.
+  Changing mode cancels a pending install. Keep ADR running; a quit before idle
+  discards the staged build. ADR requests a normal macOS relaunch after five
+  idle minutes under the same activity checks described below. No administrator
+  access, OS security overrides, or login changes. macOS can refuse a launch.
+
+Only opt in if you trust the `uber/ADR` repository, branch maintainers and GitHub
+Actions. This is **not a publisher signature**. ADR checks the latest successful
+first-party `desktop-dev` push of the pinned Desktop CI workflow, requires a higher
+build number, and matches the architecture, commit, size and SHA-256 digest of
+its raw artifact against the public prerelease asset. It verifies downloaded bytes
+before extraction and checks the bundle ID, revision, minimum OS, architecture
+and ad-hoc seal. Missing/expired CI evidence, a mismatch, GitHub rate limits or
+an inaccessible release stop the update. No fallback to arbitrary URLs, PR builds,
+`main`, or a different architecture. The previous app remains in a private
+`.adr-preview-…` directory beside the installation. A rejected launch triggers
+an attempt to swap it back. A successful OS launch does not prove core health.
+Do not roll back profile data or restore old access grants.
+
+**Maintainers:** after authorization, create one public, mutable prerelease named
+**ADR Desktop Preview (rolling)**, tag `desktop-preview`, targeting a reviewed
+`desktop-dev` commit. Mark it as a prerelease, not Latest. GitHub may notify
+watchers. Do not use a draft: anonymous clients cannot see it. From that point,
+a successful push replaces only `ADR-Community-macos-arm64.zip` and
+`ADR-Community-macos-x86_64.zip`. For the first build, rerun the asset job after
+creating the prerelease or let the next push populate it. Do not move the tag:
+the source links describe the original anchor, while the ZIPs track green builds.
+The updater ignores other tags including Sensor and Detection releases. GitHub's
+public metadata is the only discovery source; the authenticated workflow token
+is scoped to CI. A release is repository-wide and visible, not branch-private.
+There is no automated announcement or stable promotion.
+
+## Signed distributions
 
 In an update-capable app use **Update preferences**:
 
@@ -29,10 +69,9 @@ After an app change, review any integration that indicates an update is needed.
 
 ## Release engineering
 
-A successful `desktop-dev` push alone **never** grants code execution on users’
-Macs. Normal CI links and exercises the distribution path against a checksum-pinned
+Signed distributions never fall back to CI previews. Normal CI links and exercises the distribution path against a checksum-pinned
 [Sparkle](https://sparkle-project.org/documentation/) 2.11.0 framework and ships
-manual previews only. Keep release credentials outside pull requests and
+ad-hoc developer previews only. Keep release credentials outside pull requests and
 untrusted builds. Do not use the manually staged ad-hoc CI ZIPs as signed updates.
 
 1. On dedicated release Macs, provision a Developer ID Application identity and a

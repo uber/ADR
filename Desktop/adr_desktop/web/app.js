@@ -2672,17 +2672,24 @@ function updateSettings(updates) {
   if (!updates.available) return settingsDisclosure("updates", "Updates", version,
     el("div", { class: "setting-row" },
       el("p", { class: "small muted" }, updates.error ? "Updater status unavailable. Try again after reopening settings." :
-        "This build uses manual updates. Automatic updates require a release with a trusted signing key."),
+        "This build uses manual updates. Install a CI preview or an update-capable distribution to enable checks."),
       el("a", { class: "button secondary", href: "https://github.com/uber/ADR/releases?q=desktop", target: "_blank", rel: "noopener noreferrer" }, "View releases", icon("arrow"))));
   const modes = { manual: "Manual", notify: "Check and notify", automatic: "Download and install when idle" };
-  const channels = { stable: "Stable", preview: "Developer Preview" };
+  const github = updates.provider === "github";
+  const channels = github ? { preview: "Developer Preview" } : { stable: "Stable", preview: "Developer Preview" };
   function preferences() {
     dialog("Update preferences", "Update checks contact GitHub. ADR does not upload your activity or credentials.", fields => {
       const options = (name, choices) => el("select", { name }, ...Object.entries(choices).map(([value, label]) =>
         el("option", { value, selected: updates[name] === value, disabled: value === "automatic" && !updates.can_install }, label)));
       fields.append(
-        field("Release channel", options("channel", channels), "Stable checks daily. Preview checks hourly and may include experimental changes. Switching never downgrades ADR."),
-        field("Updates", options("mode", modes), "Automatic mode installs signed updates on quit or restarts ADR after five idle minutes when no approvals or active work are detected."));
+        field("Release channel", options("channel", channels), github ?
+          "Public desktop-dev builds only. Checks run hourly without GitHub sign-in. These builds are not notarized." :
+          "Stable checks daily. Preview checks hourly and may include experimental changes. Switching never downgrades ADR."),
+        field("Updates", options("mode", modes), github ?
+          "Automatic mode trusts the ADR repository and GitHub Actions, verifies the CI digest and restarts ADR after five idle minutes. macOS may require approval." :
+          "Automatic mode installs signed updates on quit or restarts ADR after five idle minutes when no approvals or active work are detected."));
+      if (github && !updates.can_install) fields.append(el("p", { class: "small muted" },
+        "For automatic installation, put ADR.app in a writable folder inside your home directory, such as ~/Applications."));
     }, "Save preferences", async data => {
       await api("/native/updates", { method: "POST", body: Object.fromEntries(data) });
       notice("Update preferences saved");
@@ -2694,17 +2701,19 @@ function updateSettings(updates) {
       button("Update preferences", preferences, { disabled: updates.busy })),
     el("div", { class: "setting-row" },
       el("div", {}, el("strong", {}, updates.ready ? `Build ${updates.ready} ready to install` :
-        updates.busy ? "Update in progress" : "Check for updates"),
+        updates.message || (updates.busy ? "Update in progress" : "Check for updates")),
       el("p", { class: "small muted" }, `Last check: ${time(updates.last_check)}`)),
       button("Check now", async event => {
         const control = event.currentTarget;
         control.disabled = true;
         try {
           await api("/native/updates/check", { method: "POST", body: {} });
-          notice("Check the ADR window on your Mac for results.");
+          notice(github ? "Checking public Desktop Preview builds…" : "Check the ADR window on your Mac for results.");
         } catch (error) { notice(error.message, true); }
         finally { control.disabled = false; }
-      }, { disabled: !updates.can_check, symbol: "refresh" })));
+      }, { disabled: !updates.can_check, symbol: "refresh" })),
+    github && updates.has_update && !updates.ready && !updates.busy &&
+      el("a", { class: "button quiet", href: "https://github.com/uber/ADR/releases/tag/desktop-preview", target: "_blank", rel: "noopener noreferrer" }, "View public preview", icon("arrow")));
   section.dataset.updateStatus = JSON.stringify(updates, Object.keys(updates).sort());
   return section;
 }

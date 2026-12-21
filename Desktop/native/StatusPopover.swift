@@ -13,6 +13,7 @@ final class MenuModel: ObservableObject {
     @Published var captureChange: CaptureChange = .idle
     @Published var updatesAvailable = false
     @Published var readyBuild: String?
+    @Published var previewNotice: String?
 }
 
 struct StatusPopover: View {
@@ -37,6 +38,10 @@ struct StatusPopover: View {
                 if let build = model.readyBuild {
                     Label("Build \(build) ready · Restarts when idle", systemImage: "arrow.down.circle")
                         .font(.callout).foregroundColor(accent)
+                } else if let notice = model.previewNotice {
+                    Button { perform(.open(.settings)) } label: {
+                        Label(notice, systemImage: "arrow.down.circle").font(.callout)
+                    }.buttonStyle(.link)
                 }
                 Button { perform(.open(.insights)) } label: {
                     Label("Open ADR Insights", systemImage: "arrow.up.right.square")

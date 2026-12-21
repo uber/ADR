@@ -17,7 +17,8 @@ All Desktop development stays on **`desktop-dev`** until community launch.
 Create Desktop feature branches from `desktop-dev` and target it when proposing
 changes, including the Sensor and Discovery updates needed by the app. Do not
 merge the preview into `main` or publish a desktop release before launch review.
-The branch's CI runs development checks and creates preview artifacts, not public releases.
+CI never creates a release. After maintainer approval, it can refresh the assets
+on a single existing public `desktop-preview` prerelease without touching `main`.
 It tests Linux/macOS, exercises synthetic browser workflows, and builds
 commit-labelled Apple Silicon/Intel preview archives. See
 [development CI and preview builds](docs/CI.md) for checks, diagnostics, and
@@ -32,8 +33,9 @@ the distinction between a development artifact and a public release.
   or credential use by default. **Manage access** lets you enable either later.
   Restart the agent, review trust, and use it normally. ADR shows recent hook
   activity without asking you to run a test or enabling capture.
-- **Updates** shows your current version. [Signed distribution builds](docs/UPDATES.md)
-  offer manual, notification-only and automatic updates. CI previews remain manual.
+- **Updates** shows your current version. [Update preferences](docs/UPDATES.md)
+  offer optional public GitHub preview updates without a login or GitHub CLI.
+  Signed distributions use a separate Sparkle channel.
 - **Security Center** on Overview links recent decisions to their source pages.
   **Preview recent matches** in the rule editor compares your proposed path with
   recorded paths from up to 100 pre-tool checks. This is a literal comparison,

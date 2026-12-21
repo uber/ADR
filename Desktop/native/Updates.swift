@@ -29,12 +29,17 @@ enum UpdateChannel: String {
 enum UpdateMode: String { case manual, notify, automatic }
 
 @MainActor final class ADRUpdates: NSObject {
-    private(set) var readyBuild: String?
     #if ADR_SPARKLE
+    private(set) var readyBuild: String?
+    var previewNotice: String? { nil }
     private var controller: SPUStandardUpdaterController?
     private var install: (() -> Void)?
     private var channel = UpdateChannel(rawValue: UserDefaults.standard.string(forKey: "ADRUpdateChannel") ?? "") ?? .stable
     private let build = Int(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "") ?? 0
+    #else
+    private let preview = GitHubPreview()
+    var readyBuild: String? { preview?.readyBuild }
+    var previewNotice: String? { preview?.notice }
     #endif
 
     func start() {
@@ -59,8 +64,10 @@ enum UpdateMode: String { case manual, notify, automatic }
             if let readyBuild { result["ready"] = readyBuild }
             return result
         }
-        #endif
         return ["available": false]
+        #else
+        return preview?.status ?? ["available": false]
+        #endif
     }
 
     func configure(_ arguments: [String: Any]) -> Bool {
@@ -77,7 +84,7 @@ enum UpdateMode: String { case manual, notify, automatic }
         updater.resetUpdateCycleAfterShortDelay()
         return true
         #else
-        return false
+        return preview?.configure(arguments) ?? false
         #endif
     }
 
@@ -87,13 +94,13 @@ enum UpdateMode: String { case manual, notify, automatic }
         controller.checkForUpdates(nil)
         return true
         #else
-        return false
+        return preview?.check() ?? false
         #endif
     }
 
-    // Called only on a fresh, successful status poll. Sparkle handles installation on
-    // normal quit if no safe idle window is observed. Do not terminate the app ourselves.
-    func installIfIdle(_ value: [String: Any], nativeBusy: Bool) {
+    // Called only on a fresh, successful status poll. Distribution builds never use
+    // the CI provider, including on Sparkle startup or configuration errors.
+    func installIfIdle(_ value: [String: Any], nativeBusy: Bool, replace: (URL, URL) -> Void) {
         #if ADR_SPARKLE
         guard let install, let updater = controller?.updater, updater.automaticallyChecksForUpdates,
               updater.automaticallyDownloadsUpdates, !nativeBusy, NSApp.modalWindow == nil else { return }
@@ -102,6 +109,20 @@ enum UpdateMode: String { case manual, notify, automatic }
         self.install = nil
         readyBuild = nil
         install()
+        #else
+        preview?.tick(value, nativeBusy: nativeBusy, replace: replace)
+        #endif
+    }
+
+    func previewFailed() {
+        #if !ADR_SPARKLE
+        preview?.failed()
+        #endif
+    }
+
+    func close() {
+        #if !ADR_SPARKLE
+        preview?.close()
         #endif
     }
 

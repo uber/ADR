@@ -95,6 +95,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--skip-python-build", action="store_true")
     parser.add_argument("--check-updater", action="store_true", help="Link and test the updater in CI")
+    parser.add_argument("--github-preview", action="store_true", help="Enable the opt-in public CI updater")
     parser.add_argument("--sign-identity", help="Developer ID Application identity in the build keychain")
     parser.add_argument("--update-public-key", help="Public Sparkle EdDSA key, never the private key")
     parser.add_argument("--build-number", type=int, default=1, help="Positive developer build number")
@@ -105,6 +106,8 @@ def main():
     )
     arguments = parser.parse_args()
     signer = arguments.sign_identity
+    if arguments.github_preview and (signer or not arguments.source_revision or arguments.skip_python_build):
+        parser.error("Public CI previews require a revision, a fresh core and no distribution identity")
     if signer is not None or arguments.update_public_key is not None:
         if not (signer and signer.startswith("Developer ID Application: ") and arguments.update_public_key
                 and arguments.source_revision and not arguments.skip_python_build):
@@ -129,6 +132,8 @@ def main():
     if signer:
         identity.update(update_metadata(machine, arguments.update_public_key))
         identity["ADRBuildChannel"] = "distribution"
+    elif arguments.github_preview:
+        identity["ADRPreviewUpdates"] = True
     if not arguments.skip_python_build:
         run(
             "/usr/bin/cc",
@@ -192,6 +197,8 @@ def main():
                 "vault/LocalVaultSelfTests.swift",
                 "FileAccess.swift",
                 "MenuStatus.swift",
+                "PreviewBuild.swift",
+                "GitHubPreview.swift",
                 "Updates.swift",
                 "StatusPopover.swift",
                 "vault/Vault.swift",
@@ -271,7 +278,7 @@ def main():
             print(f"Previous local build preserved at {previous}")
         shutil.move(str(app), str(target))
     print(f"Built {target}")
-    print("Notarization required before distribution." if signer else "Local manual preview only.")
+    print("Notarization required before distribution." if signer else "Ad-hoc developer build only.")
     return 0
 
 

@@ -208,7 +208,7 @@ jobs:
           ADR_ARCH: ${{ matrix.arch }}
         run: |
           test "$(uname -m)" = "$ADR_ARCH"
-          uv run --locked python scripts/build_macos.py --check-updater \
+          uv run --locked python scripts/build_macos.py --check-updater --github-preview \
             --build-number "$ADR_BUILD_NUMBER" --source-revision "$ADR_SOURCE_REVISION"
       - name: Archive with executable permissions and verify the restored app
         env:
@@ -233,6 +233,14 @@ jobs:
             Desktop/dist/preview/SHA256SUMS
           if-no-files-found: error
           compression-level: 0
+          retention-days: 90
+      - name: Record the exact app ZIP digest in the public Actions metadata
+        if: github.ref == 'refs/heads/desktop-dev' && github.event_name == 'push'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          archive: false
+          path: Desktop/dist/preview/ADR-Desktop-dev-macos-${{ matrix.arch }}-${{ github.sha }}.zip
+          if-no-files-found: error
           retention-days: 90
       - name: Preview scope
         env:
@@ -263,3 +271,40 @@ jobs:
           if failures:
               raise SystemExit("Desktop CI did not pass: " + ", ".join(failures))
           PY
+
+  preview-assets:
+    name: Refresh existing Desktop Preview assets
+    needs: gate
+    if: github.repository == 'uber/ADR' && github.event_name == 'push' && github.ref == 'refs/heads/desktop-dev'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      # No checkout or execution of repository code in the write-capable job.
+      # A maintainer must create the rolling prerelease once. Never create a
+      # release, move its tag, change Latest, or post release notes here.
+      - name: Mirror both CI ZIPs only to the designated public prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo=uber/ADR
+          tag=desktop-preview
+          if ! gh release view "$tag" -R "$repo" --json isDraft,isPrerelease,tagName > release.json; then
+            echo "No accessible rolling prerelease. Artifacts remain in CI." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          jq -e '.tagName == "desktop-preview" and .isDraft == false and .isPrerelease == true' release.json
+          gh api "repos/$repo/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" > artifacts.json
+          for arch in arm64 x86_64; do
+            zip="ADR-Desktop-dev-macos-$arch-$GITHUB_SHA.zip"
+            gh run download "$GITHUB_RUN_ID" -R "$repo" -n "adr-desktop-dev-macos-$arch-$GITHUB_SHA" -D "$arch"
+            digest=$(jq -er --arg zip "$zip" '[.artifacts[] | select(.name == $zip and .expired == false)] |
+              select(length == 1) | .[0].digest | select(test("^sha256:[0-9a-f]{64}$"))' artifacts.json)
+            printf '%s  %s\n' "${digest#sha256:}" "$arch/$zip" | sha256sum -c -
+            mv "$arch/$zip" "ADR-Community-macos-$arch.zip"
+          done
+          test "$(gh api "repos/$repo/branches/desktop-dev" --jq .commit.sha)" = "$GITHUB_SHA"
+          gh release upload "$tag" -R "$repo" --clobber ADR-Community-macos-{arm64,x86_64}.zip

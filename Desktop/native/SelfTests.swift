@@ -12,6 +12,7 @@ enum NativeSelfTests {
     static func run() throws {
         try menuStatus()
         try updatePolicy()
+        try previewPolicy()
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         let epoch = now.timeIntervalSince1970
         try require(ToolApprovalClock.deadline(expiresAt: epoch - 1, now: now) == nil)
@@ -117,6 +118,59 @@ enum NativeSelfTests {
             var busy = idle
             busy[field] = value
             try require(!ADRUpdates.safeToRestart(busy, idle: 600))
+        }
+    }
+
+    private static func previewPolicy() throws {
+        typealias JSON = PreviewBuild.JSON
+        let sha = String(repeating: "a", count: 40)
+        let digest = "sha256:" + String(repeating: "b", count: 64)
+        let repo: JSON = ["id": PreviewBuild.repositoryID, "full_name": "uber/ADR"]
+        let run: JSON = ["workflow_id": PreviewBuild.workflowID, "path": ".github/workflows/desktop.yml",
+                         "head_branch": "desktop-dev", "event": "push", "status": "completed",
+                         "conclusion": "success", "repository": repo, "head_repository": repo,
+                         "id": 71, "run_number": 42, "head_sha": sha]
+        let result = ["workflow_runs": [run]]
+        try require(try PreviewBuild.latest(result, after: 42) == nil)
+        try require(try PreviewBuild.latest(result, after: 43) == nil)
+        guard let next = try PreviewBuild.latest(result, after: 41) else {
+            throw ADRNativeError.rejected("preview_missing")
+        }
+        let invalid: [(String, Any)] = [
+            ("head_branch", "main"), ("event", "pull_request"), ("conclusion", "failure"),
+            ("workflow_id", 1), ("head_repository", ["full_name": "fork/ADR"]), ("head_sha", "bad"),
+        ]
+        for (key, value) in invalid {
+            var bad = run
+            bad[key] = value
+            try rejects { _ = try PreviewBuild.latest(["workflow_runs": [bad]], after: 41) }
+        }
+        let asset: JSON = ["name": PreviewBuild.zip, "state": "uploaded", "browser_download_url": PreviewBuild.url,
+                           "size": 100, "digest": digest]
+        let release: JSON = ["tag_name": "desktop-preview", "draft": false, "prerelease": true, "assets": [asset]]
+        let source: JSON = ["name": "ADR-Desktop-dev-macos-\(UpdateChannel.architecture)-\(sha).zip",
+                            "expired": false, "size_in_bytes": 100, "digest": digest,
+                            "workflow_run": ["head_branch": "desktop-dev", "head_sha": sha, "id": 71,
+                                             "repository_id": PreviewBuild.repositoryID,
+                                             "head_repository_id": PreviewBuild.repositoryID] as JSON]
+        let artifacts = ["artifacts": [source]]
+        let build = try PreviewBuild(build: next, artifacts: artifacts, release: release)
+        var identity: JSON = ["CFBundleIdentifier": "org.adr.Desktop", "CFBundleExecutable": "ADR",
+                              "ADRBuildChannel": "development", "ADRPreviewUpdates": true,
+                              "CFBundleVersion": "42", "ADRSourceRevision": sha]
+        try require(build.matches(identity))
+        identity["CFBundleVersion"] = "41"
+        try require(!build.matches(identity))
+        for key in ["name", "digest", "size", "browser_download_url"] {
+            var bad = asset, changed = release
+            bad[key] = "mismatch"
+            changed["assets"] = [bad]
+            try rejects { _ = try PreviewBuild(build: next, artifacts: artifacts, release: changed) }
+        }
+        for key in ["expired", "name", "workflow_run", "digest"] {
+            var bad = source
+            bad[key] = true
+            try rejects { _ = try PreviewBuild(build: next, artifacts: ["artifacts": [bad]], release: release) }
         }
     }
 

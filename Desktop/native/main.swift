@@ -122,7 +122,11 @@ final class LineFramer: @unchecked Sendable {
         popover.performClose(nil)
         switch action {
         case .open(let page): openPage(page)
-        case .checkUpdates: updates.check()
+        case .checkUpdates:
+            if updates.check(), let notice = updates.previewNotice {
+                menuModel.previewNotice = notice
+                togglePopover()
+            }
         case .restart: restartService()
         case .quit: quitApp()
         case .dismiss, .capture: break
@@ -512,7 +516,42 @@ final class LineFramer: @unchecked Sendable {
             if self.menuModel.readyBuild != self.updates.readyBuild {
                 self.menuModel.readyBuild = self.updates.readyBuild
             }
-            self.updates.installIfIdle(value, nativeBusy: self.nativeRequests > 0 || self.popover.isShown)
+            if self.menuModel.previewNotice != self.updates.previewNotice {
+                self.menuModel.previewNotice = self.updates.previewNotice
+            }
+            self.updates.installIfIdle(value, nativeBusy: self.nativeRequests > 0 || self.popover.isShown,
+                                       replace: self.replacePreview)
+        }
+    }
+
+    private func replacePreview(_ app: URL, candidate: URL) {
+        // Swap on the same volume. Never delete or overwrite a previous backup,
+        // request elevation, or change the app path embedded in the installed hooks.
+        guard app.path == Bundle.main.bundleURL.path, !quitting,
+              renamex_np(app.path, candidate.path, UInt32(RENAME_SWAP)) == 0 else {
+            updates.previewFailed()
+            return
+        }
+        stopCore()
+        process = nil; port = 0; ownerToken = ""
+        resetMenu(.starting)
+        let config = NSWorkspace.OpenConfiguration()
+        config.createsNewApplicationInstance = true
+        config.activates = false
+        NSWorkspace.shared.openApplication(at: app, configuration: config) { [weak self] started, error in
+            Task { @MainActor in
+                guard let self else { return }
+                if error == nil, let started, started.processIdentifier != getpid() {
+                    self.quitApp()
+                    return
+                }
+                self.updates.previewFailed()
+                if renamex_np(candidate.path, app.path, UInt32(RENAME_SWAP)) == 0 {
+                    self.launchCore()
+                } else {
+                    self.resetMenu(.stopped("Update failed — restore the previous app"))
+                }
+            }
         }
     }
 
@@ -545,7 +584,7 @@ final class LineFramer: @unchecked Sendable {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        quitting = true; stopCore()
+        quitting = true; updates.close(); stopCore()
     }
 }
 

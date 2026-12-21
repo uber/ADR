@@ -37,7 +37,10 @@ claim native Windows support.
 The shared setup action pins uv and uses `uv sync --locked --extra dev`.
 An outdated lockfile fails rather than being rewritten or silently accepted.
 GitHub Actions are pinned to commit SHAs, checkout does not persist GitHub
-credentials, and the workflow has read-only repository permissions.
+credentials, and all test and build jobs have read-only repository permissions.
+Only the post-gate preview asset job on `uber/ADR` pushes to `desktop-dev`
+receives `actions: read` and `contents: write`. It does not check out code, run
+artifacts, create a release, edit the tag, or change Latest.
 
 Sensor (which contains Discovery) is an editable local dependency in Desktop's uv
 environment. Tests and PyInstaller therefore see the source in this checkout,
@@ -78,8 +81,7 @@ its **Artifacts** section and choose:
 - `adr-desktop-dev-macos-arm64-<commit>` for Apple Silicon.
 - `adr-desktop-dev-macos-x86_64-<commit>` for Intel.
 
-The binaries live in **GitHub Actions artifact storage**, not in Git history
-or GitHub Releases. [Downloading requires GitHub sign-in and repository read access](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/download-workflow-artifacts).
+The original archives live in **GitHub Actions artifact storage**, not in Git history. [Downloading requires GitHub sign-in and repository read access](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/download-workflow-artifacts).
 The README download entry is on `desktop-dev` only; artifacts remain accessible
 through the repository's Actions page and are not branch-private.
 
@@ -93,20 +95,20 @@ New CI preview archives request 90 days of retention, subject to repository limi
 its package version, CI build number, development channel, and source commit.
 PR runs test packaging but do not upload downloadable application previews.
 
-**These are ad-hoc-signed developer builds, not notarized public releases.**
-They are not automatically installed or sent to existing users. No GitHub
-Release, package-registry upload, updater rollout, signing certificate, or
-notarization credential is configured. Public distribution and its signing
-requirements are a separate launch decision.
+**These are ad-hoc-signed developer builds, not notarized distributions.**
+A second, raw ZIP artifact (`archive: false`) records the exact ZIP digest in
+Actions. After all checks pass, the asset job updates the two download files
+only if maintainers have already published the designated [rolling public
+prerelease](UPDATES.md#developer-preview). This is separate from creating a
+stable release or publishing release notes.
 
 ## Updating a Community preview
 
-These ad-hoc CI previews are manual. CI links and tests the Sparkle integration
-but does not embed a signing key or publish a feed. See [signed distribution
-updates](UPDATES.md) for the separate, opt-in update path.
+Recent CI previews can opt in to [public preview updates](UPDATES.md#developer-preview).
+Builds through 21 need one manual installation. Regular CI links and tests Sparkle
+but never ships the distribution updater in ad-hoc builds. For manual updates:
 **Setup & settings → Updates** shows the running build number and short revision
-for CI builds. **View releases** opens GitHub
-in your browser. If no `desktop-preview-N` prerelease exists yet, use a green
+for CI builds. If there is no public preview yet, use a green
 [CI preview](#trying-a-preview) or build from source.
 
 1. Choose a newer numbered preview, not the Sensor release. Download
