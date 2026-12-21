@@ -10,6 +10,7 @@ enum NativeSelfTests {
         try require(failed)
     }
     static func run() throws {
+        try menuStatus()
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         let epoch = now.timeIntervalSince1970
         try require(ToolApprovalClock.deadline(expiresAt: epoch - 1, now: now) == nil)
@@ -82,5 +83,47 @@ enum NativeSelfTests {
             ))
         }
         try LocalVaultSelfTests.run()
+    }
+
+    private static func menuStatus() throws {
+        let hook: [String: Any] = [
+            "harness": "claude", "name": "Claude Code", "installed": true,
+            "available": true, "needs_update": false, "read_test": ["stale": false],
+        ]
+        var status: [String: Any] = [
+            "running": true, "pending": 1, "collector": ["recording": false, "phase": "idle"],
+            "protection": ["enabled": true, "rules": 1], "hooks": [hook],
+        ]
+        func snapshot() throws -> MenuSnapshot {
+            guard let snapshot = MenuSnapshot(status) else { throw ADRNativeError.rejected("missing_status") }
+            return snapshot
+        }
+        let ready = try snapshot()
+        try require(ready.ruleLabel == "1 rule" && !ready.recording && !ready.captureIssue)
+        try require(ready.agents.first?.check == .passed)
+        try require(MenuStatus.running(ready).barTitle == " ADR 1")
+        try require(MenuStatus.running(ready).summary == "1 credential request pending")
+        status["pending"] = 0
+        status["collector"] = ["recording": true, "phase": "partial"]
+        status["protection"] = ["enabled": false, "rules": 3]
+        let paused = try snapshot()
+        try require(paused.recording && paused.captureIssue && paused.ruleLabel == "Paused")
+        try require(paused.agents.first?.check == .paused)
+        try require(MenuStatus.running(paused).summary == "Capture needs attention")
+        let cases: [(String, Any, MenuSnapshot.Agent.Check)] = [
+            ("needs_update", true, .update),
+            ("available", false, .unavailable), ("needs_repair", true, .repair),
+            ("read_test", ["stale": true], .stale), ("read_test", NSNull(), .untested),
+        ]
+        for (field, value, expected) in cases {
+            var modified = hook
+            modified[field] = value
+            try require(MenuSnapshot.Agent(modified, rulesEnabled: true)?.check == expected)
+        }
+        status["hooks"] = [["installed": false, "name": "Codex", "harness": "codex"]]
+        try require(try snapshot().agents.isEmpty)
+        status["collector"] = [:] as [String: Any]
+        try require(MenuSnapshot(status) == nil)
+        try require(MenuStatus.reconnecting.barTitle == " ADR !")
     }
 }

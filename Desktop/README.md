@@ -290,9 +290,12 @@ uv run python scripts/build_macos.py
 open dist/ADR.app
 ```
 
-The app appears as a shield and **ADR** in the menu bar. Choose **Open ADR
-Insights**. Its private, one-time link authenticates the local browser; there is
-no operator-token copy/paste step.
+Click the **ADR** shield in the menu bar to see the local service, each agent’s
+read-test status, and pending credential requests. You can toggle local capture
+without changing file protection. The gear opens **Setup & settings**; **…**
+shows the build number, restart, and quit. Choose **Open ADR Insights** to
+open the full workspace. Its private, one-time link authenticates the local
+browser; there is no operator-token copy/paste step.
 
 1. In **Setup & settings → Protection**, choose **Connect** next to an agent.
    Leave optional access off. Equivalent CLI: `adr-desktop connect codex --protection-only`.

@@ -2,6 +2,7 @@ import Cocoa
 import CFNetwork
 import Security
 import ServiceManagement
+import SwiftUI
 
 signal(SIGPIPE, SIG_IGN)
 
@@ -47,15 +48,15 @@ final class LineFramer: @unchecked Sendable {
 
 @MainActor final class ADRApplication: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem!
-    private var statusLine = NSMenuItem(title: "Starting local workspace…", action: nil, keyEquivalent: "")
-    private var captureItem = NSMenuItem(title: "Start capture", action: #selector(toggleCapture), keyEquivalent: "")
+    private let menuModel = MenuModel()
+    private let popover = NSPopover()
+    private var statusRequest: UUID?
     private var process: Process?
     private var input: Pipe?
     private var output: Pipe?
     private var timer: Timer?
     private var ownerToken = ""
     private var port = 0
-    private var recording = false
     private var quitting = false
     private var generation = UUID()
     private let vault = Vault()
@@ -81,25 +82,15 @@ final class LineFramer: @unchecked Sendable {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         statusItem.button?.image = NSImage(systemSymbolName: "shield.lefthalf.filled", accessibilityDescription: "ADR")
         statusItem.button?.image?.isTemplate = true
-        statusItem.button?.title = " ADR"
-        statusItem.button?.toolTip = "ADR Desktop — local agent insights and protection"
-        let menu = NSMenu()
-        menu.addItem(NSMenuItem(title: "ADR Desktop", action: nil, keyEquivalent: ""))
-        menu.addItem(statusLine)
-        menu.addItem(.separator())
-        let open = NSMenuItem(title: "Open ADR Insights", action: #selector(openInsights), keyEquivalent: "o")
-        open.target = self; menu.addItem(open)
-        captureItem.target = self; menu.addItem(captureItem)
-        let credentials = NSMenuItem(title: "Credential vault…", action: #selector(openCredentials), keyEquivalent: "")
-        credentials.target = self; menu.addItem(credentials)
-        let protection = NSMenuItem(title: "File protection…", action: #selector(openProtection), keyEquivalent: "")
-        protection.target = self; menu.addItem(protection)
-        menu.addItem(.separator())
-        let restart = NSMenuItem(title: "Restart local service", action: #selector(restartService), keyEquivalent: "")
-        restart.target = self; menu.addItem(restart)
-        let quit = NSMenuItem(title: "Quit ADR", action: #selector(quitApp), keyEquivalent: "q")
-        quit.target = self; menu.addItem(quit)
-        statusItem.menu = menu
+        statusItem.button?.target = self
+        statusItem.button?.action = #selector(togglePopover)
+        let host = NSHostingController(rootView: StatusPopover(model: menuModel) { [weak self] action in
+            self?.performMenuAction(action)
+        })
+        // Let the popover grow from the compact startup state to the live agent list.
+        host.sizingOptions = [.standardBounds, .preferredContentSize]
+        popover.contentViewController = host
+        popover.behavior = .transient
         launchCore()
         timer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.refreshStatus() }
@@ -107,15 +98,53 @@ final class LineFramer: @unchecked Sendable {
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        openInsights(); return true
+        openPage(.insights); return true
+    }
+
+    @objc private func togglePopover() {
+        guard let button = statusItem.button else { return }
+        if popover.isShown { popover.performClose(nil); return }
+        refreshStatus()
+        if let view = popover.contentViewController?.view { popover.contentSize = view.fittingSize }
+        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        popover.contentViewController?.view.window?.makeKey()
+    }
+
+    private func performMenuAction(_ action: MenuAction) {
+        if case .capture(let enabled) = action {
+            setCapture(enabled)
+            return
+        }
+        popover.performClose(nil)
+        switch action {
+        case .open(let page): openPage(page)
+        case .restart: restartService()
+        case .quit: quitApp()
+        case .dismiss, .capture: break
+        }
+    }
+
+    private func updateMenu(_ status: MenuStatus) {
+        if status != menuModel.status { menuModel.status = status }
+        statusItem.button?.title = status.barTitle
+        statusItem.button?.toolTip = "ADR Desktop — \(status.summary)"
+    }
+
+    private func resetMenu(_ status: MenuStatus) {
+        statusRequest = nil
+        menuModel.captureChange = .idle
+        updateMenu(status)
     }
 
     private func launchCore() {
         guard process?.isRunning != true else { return }
-        guard let resources = Bundle.main.resourceURL else { return }
+        resetMenu(.starting)
+        guard let resources = Bundle.main.resourceURL else {
+            updateMenu(.stopped("App resources missing")); return
+        }
         let executable = resources.appendingPathComponent("core/ADRCore")
         guard FileManager.default.isExecutableFile(atPath: executable.path) else {
-            statusLine.title = "Core missing — rebuild the application"; return
+            updateMenu(.stopped("Core missing — rebuild the app")); return
         }
         generation = UUID()
         let vault = self.vault
@@ -157,14 +186,12 @@ final class LineFramer: @unchecked Sendable {
                 self.migrationEpoch = nil
                 VaultProcess.cancelAll()
                 self.ownerToken = ""; self.port = 0
-                self.statusLine.title = "Service stopped — restart from this menu"
-                self.statusItem.button?.title = " ADR !"
+                self.resetMenu(.stopped("Local service stopped"))
             }
         }
         process = child; input = stdin; output = stdout
-        statusLine.title = "Starting local workspace…"
         do { try child.run() }
-        catch { statusLine.title = "Could not start the local service" }
+        catch { updateMenu(.stopped("Could not start the local service")) }
     }
 
     private func receive(_ message: [String: Any], generation: UUID) {
@@ -173,12 +200,12 @@ final class LineFramer: @unchecked Sendable {
             guard let port = message["port"] as? Int, (1024...65535).contains(port),
                   let token = message["owner_token"] as? String, token.count >= 40 else { return }
             self.port = port; ownerToken = token
-            statusLine.title = "Running locally · capture paused"
-            statusItem.button?.title = " ADR"
+            refreshStatus()
+            let instance = self.generation
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { [weak self] in
-                self?.refreshStatus()
+                guard let self, self.generation == instance, !self.quitting else { return }
                 if !UserDefaults.standard.bool(forKey: "hasOpenedWorkspace") {
-                    self?.openInsights()
+                    self.openPage(.insights)
                     UserDefaults.standard.set(true, forKey: "hasOpenedWorkspace")
                 }
             }
@@ -420,48 +447,55 @@ final class LineFramer: @unchecked Sendable {
             request.httpBody = Data("{}".utf8)
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         }
-        session.dataTask(with: request) { data, response, _ in
+        let instance = generation
+        session.dataTask(with: request) { [weak self] data, response, _ in
             let valid = (response as? HTTPURLResponse)?.statusCode == 200
             let value = valid ? data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } : nil
-            DispatchQueue.main.async { completion(value) }
+            DispatchQueue.main.async {
+                guard let self, self.generation == instance, !self.quitting else { return }
+                completion(value)
+            }
         }.resume()
     }
 
-    @objc private func openInsights() { openPage("/") }
-    @objc private func openCredentials() { openPage("/credentials") }
-    @objc private func openProtection() { openPage("/protection") }
-
-    private func openPage(_ path: String) {
+    private func openPage(_ page: MenuAction.Page) {
         local("/api/control/open", method: "POST") { [weak self] value in
             guard let self, let text = value?["url"] as? String, var url = URLComponents(string: text),
                   url.scheme == "http", url.host == "127.0.0.1", url.port == self.port else { return }
-            url.path = path
+            url.path = page.rawValue
             if let target = url.url { NSWorkspace.shared.open(target) }
         }
     }
 
-    @objc private func toggleCapture() {
-        local("/api/collector/\(recording ? "pause" : "start")", method: "POST") { [weak self] _ in
-            self?.refreshStatus()
+    private func setCapture(_ enabled: Bool) {
+        guard case .running(var snapshot) = menuModel.status, snapshot.recording != enabled,
+              menuModel.captureChange != .updating else { return }
+        // A poll sent before the change must not overwrite the new switch state.
+        statusRequest = nil
+        menuModel.captureChange = .updating
+        local("/api/collector/\(enabled ? "start" : "pause")", method: "POST") { [weak self] result in
+            guard let self else { return }
+            let changed = result?["recording"] as? Bool == enabled
+            if changed {
+                snapshot.recording = enabled
+                self.updateMenu(.running(snapshot))
+            }
+            self.menuModel.captureChange = changed ? .idle : .failed
+            self.refreshStatus()
         }
     }
 
     private func refreshStatus() {
+        guard port != 0, statusRequest == nil, menuModel.captureChange != .updating else { return }
+        let request = UUID()
+        statusRequest = request
         local("/api/status") { [weak self] value in
-            guard let self else { return }
-            guard let value else {
-                if self.process?.isRunning == true { self.statusLine.title = "Local service is reconnecting…" }
-                return
+            guard let self, self.statusRequest == request else { return }
+            self.statusRequest = nil
+            guard let value, let snapshot = MenuSnapshot(value) else {
+                self.updateMenu(.reconnecting); return
             }
-            let collector = value["collector"] as? [String: Any] ?? [:]
-            self.recording = collector["recording"] as? Bool ?? false
-            let pending = value["pending"] as? Int ?? 0
-            let phase = collector["phase"] as? String ?? "idle"
-            self.captureItem.title = self.recording ? "Pause capture" : "Start capture"
-            self.statusItem.button?.title = pending > 0 ? " ADR \(pending)" : " ADR"
-            self.statusLine.title = pending > 0 ? "\(pending) credential request(s) need approval" :
-                phase == "error" || phase == "partial" ? "Running · collection needs attention" :
-                "Running locally · \(self.recording ? "capture on" : "capture paused")"
+            self.updateMenu(.running(snapshot))
         }
     }
 
