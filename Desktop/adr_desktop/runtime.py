@@ -11,6 +11,7 @@ from pathlib import Path
 from . import __version__
 from .approval_queue import ApprovalQueue
 from .collector import SOURCE_LABELS, Collector
+from .community_reports import CommunityReports
 from .config import CAPTURE_INTERVAL_SECONDS, command_prefix, preview_build, token, token_hash, utcnow
 from .detection.inline.feed.api_v1 import compile_generation
 from .detection.operation import project_path
@@ -78,6 +79,7 @@ class Runtime:
         if start_collectors:
             self.collector.start()
         self.reviews = SecurityReviews(self, start_worker=start_collectors)
+        self.community = CommunityReports(self)
 
     def _load_policy(self):
         path = self.state_dir / "policy.json"
@@ -171,20 +173,20 @@ class Runtime:
                 self.policy["enabled"] and not self.policy["rules"] and not self.policy.get("starter_applied")
             )
 
-    def starter_protection(self):
+    def starter_protection(self, level=None):
         with self.policy_lock:
             return {
-                **starter_preview(self.policy),
+                **starter_preview(self.policy, level),
                 "connected": any(installed(harness, state_dir=self.state_dir) for harness in HARNESS_LABELS),
                 "applied": self.policy.get("starter_applied", False)
                 or any(rule.get("preset") == STARTER_ID for rule in self.policy["rules"]),
             }
 
-    def add_starter_protection(self):
+    def add_starter_protection(self, level=None):
         with self.policy_lock:
             if not any(installed(harness, state_dir=self.state_dir) for harness in HARNESS_LABELS):
                 raise ValueError("Connect an agent's protection hook before adding starter protections")
-            preview = self.starter_protection()
+            preview = self.starter_protection(level)
             if not preview["supported"]:
                 raise ValueError("Starter paths are available for macOS and Linux in this preview")
             if preview["review_required"]:
@@ -198,6 +200,7 @@ class Runtime:
                 return {"added": 0, **preview}
             updated = json.loads(json.dumps(self.policy))
             updated["starter_applied"] = True
+            updated["starter_level"] = level or updated.get("starter_level", "medium")
             for item in additions:
                 updated["rules"].append(
                     {
@@ -408,6 +411,7 @@ class Runtime:
 
         self.broker.expire()
         settings = self.store.settings()
+        settings.setdefault("view_mode", "advanced")
         settings.pop("inventory_snapshot", None)
         settings.pop("opaque_tools", None)  # Stale row from removed command review.
         try:
@@ -484,6 +488,7 @@ class Runtime:
         update_safe = (
             not self.hook_approvals.pending and not self.read_test.run and not self.reviews.active
             and not self.enrollment_lock.locked() and not self.vault_migration_lock.locked()
+            and not self.community.publishing.locked()
         )
         return {
             "version": __version__,
@@ -499,6 +504,7 @@ class Runtime:
                 "enabled": self.policy["enabled"],
                 "rules": len(self.policy["rules"]),
                 "include_starter": first_setup,
+                "starter_level": self.policy.get("starter_level"),
                 "latest_intervention_id": (
                     self.store.one(
                         """SELECT id FROM hook_events WHERE decision IN ('deny','ask')

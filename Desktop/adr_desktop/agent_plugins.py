@@ -387,7 +387,8 @@ def connect(runtime, harness, *, allow_context, allow_credentials=False, driver=
         }
 
 
-def connect_all(runtime, *, allow_agents=False, choices=None, driver=None, include_starter=False):
+def connect_all(runtime, *, allow_agents=False, choices=None, driver=None, include_starter=False,
+                starter_level=None):
     """One explicit owner action; missing/failed clients never masquerade as connected."""
     if bool(allow_agents) == bool(choices):
         raise ValueError("Confirm connecting installed agents to ADR history and saved credentials")
@@ -410,7 +411,8 @@ def connect_all(runtime, *, allow_agents=False, choices=None, driver=None, inclu
             if not runtime.empty_file_policy():
                 return result
             try:
-                starter = runtime.add_starter_protection()
+                starter = (runtime.add_starter_protection(starter_level) if starter_level
+                           else runtime.add_starter_protection())
                 result["starter_added"] = starter["added"]
                 result["starter_skipped"] = starter["unavailable"]
             except (OSError, ValueError):

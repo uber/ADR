@@ -147,3 +147,35 @@ The fixtures use subprocesses speaking the real CLI protocol shapes and
 synthetic sessions. They do not use account credentials or call a model.
 Native type-checks validate the macOS idle adapter; they do not substitute
 for end-to-end installed-agent testing.
+
+## Review an intervention in Simple view
+
+When a recent intervention has a single matching captured session (same agent
+and source session ID), choose **Review this activity**. A matching ID is a
+hint, not proof that a particular message led to an action. Prompt-only blocks
+without a session ID and ambiguous matches cannot start this flow. Without a
+capture, local safety guidance still works.
+
+Choose Claude Code or Codex and approve one review. The original request and
+recent messages are prioritized under the existing evidence limits. Original
+indices, omitted coverage and the intervention type are preserved. The chosen
+agent's configured provider receives selected messages and tool data, which
+can include personal information; credential checks are not full redaction.
+One-time consent is bound to the session snapshot and settings revision. It
+doesn't enable future reviews, change billing permissions, or grant vault access.
+
+## Optional public contributions
+
+The reviewer is asked to avoid identifiers and provide a short, safe citation.
+ADR treats **all** model text as untrusted: before public export it discards
+all prose and original evidence values, rebuilds a small record from enumerated
+fields, and revalidates the citation against the reviewed snapshot. No second
+provider request is needed. Only completed, current findings are eligible.
+
+An optional source check reads an owner-controlled regular JSONL log in memory
+from `~/.claude/projects` or `~/.codex/sessions` on macOS/Linux (8 MiB and
+30,000 lines maximum). It rejects links, mixed session identities and malformed
+files. The source file may be newer than the snapshot. No extra raw copy is
+retained, sent to an agent for redaction, or attached to GitHub. Unsupported
+sources can still use the captured snapshot. See [Community threat candidates](../../Community/Threats/README.md)
+for the review process, schema, publication requirements and limits.

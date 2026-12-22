@@ -46,8 +46,19 @@ struct StatusPopover: View {
             switch model.status {
             case .running(let snapshot):
                 Divider()
-                agents(snapshot)
-                controls(snapshot)
+                if !snapshot.simple || !snapshot.activeAgents.isEmpty { agents(snapshot) }
+                if !snapshot.simple {
+                    controls(snapshot)
+                } else {
+                    if snapshot.pending > 0 {
+                        link("Review requests", icon: "key", page: .vault,
+                             detail: "\(snapshot.pending) pending", attention: true)
+                    }
+                    if snapshot.recording {
+                        Button("Pause local capture") { perform(.capture(false)) }
+                            .disabled(model.captureChange == .updating)
+                    }
+                }
                 if let build = model.update.build {
                     HStack {
                         Label(model.update.ready ? "Build \(build) ready" : "Build \(build) available",
@@ -66,7 +77,8 @@ struct StatusPopover: View {
                     }.buttonStyle(.link)
                 }
                 Button { perform(.open(.insights)) } label: {
-                    Label("Open ADR Insights", systemImage: "arrow.up.right.square")
+                    Label(snapshot.simple && snapshot.agents.isEmpty ? "Set up ADR" : "Open ADR Insights",
+                          systemImage: "arrow.up.right.square")
                         .fontWeight(.semibold).frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent).tint(evergreen).controlSize(.large)
@@ -111,7 +123,7 @@ struct StatusPopover: View {
                 }
             }
             Spacer(minLength: 0)
-            if case .running = model.status {
+            if case .running(let snapshot) = model.status, !snapshot.simple {
                 Button { perform(.open(.settings)) } label: {
                     Image(systemName: "gearshape").frame(width: 22, height: 24)
                 }
@@ -148,8 +160,10 @@ struct StatusPopover: View {
                     Label("Needs attention", systemImage: "exclamationmark.triangle")
                         .font(.caption).foregroundColor(warning)
                 }
-                Button(snapshot.agents.isEmpty ? "Connect agents" : "Manage") { perform(.open(.settings)) }
-                    .buttonStyle(.link).tint(accent).font(.callout)
+                if !snapshot.simple {
+                    Button(snapshot.agents.isEmpty ? "Connect agents" : "Manage") { perform(.open(.settings)) }
+                        .buttonStyle(.link).tint(accent).font(.callout)
+                }
             }
             ForEach(snapshot.activeAgents) { agent in
                 HStack {

@@ -6,6 +6,7 @@ import json
 import shlex
 import socket
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -20,6 +21,8 @@ from qa_support import browser_evidence, isolated_agent_profile
 from ui_qa import SyntheticNative, SyntheticPluginDriver
 
 from adr_desktop.api import create_app
+from adr_desktop.config import command_prefix
+from adr_desktop.detection.review.runners import LocalReviewDriver
 from adr_desktop.integrations.agents import read_receipt
 from adr_desktop.runtime import Runtime
 from adr_desktop.storage.files import atomic_json, prepare_state_dir
@@ -527,11 +530,106 @@ def check_offline_header(page):
     expect(page.locator(".topbar button")).to_have_count(0)
 
 
+def check_guided_setup(page, runtime, writes, shots):
+    runtime.integration_driver.fail.clear()
+    expect(page.get_by_role("heading", name="How familiar are you with AI agents?")).to_be_visible()
+    expect(page.locator(".sidebar")).to_be_hidden()
+    page.screenshot(path=str(shots / "welcome.png"))
+    page.get_by_role("button", name="I’m new to this").click()
+    expect(page.get_by_text("How cautious should ADR be?")).to_be_visible()
+    for width, scheme in ((390, "dark"), (1280, "light")):
+        page.set_viewport_size({"width": width, "height": 900})
+        page.emulate_media(color_scheme=scheme)
+        assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+        page.screenshot(path=str(shots / f"protection-{scheme}.png"), full_page=True)
+    page.get_by_role("button", name="Medium").click()
+    expect(page.get_by_label("Claude Code", exact=True)).to_be_checked()
+    expect(page.get_by_label("Codex", exact=True)).to_be_checked()
+    assert not writes and not runtime.policy["rules"]
+    page.get_by_role("button", name="Connect & protect").click()
+    expect(page.get_by_text("Let’s check your connection")).to_be_visible(timeout=15000)
+    assert writes == [("POST", "/api/setup", {
+        "agents": ["claude", "codex"], "view": "simple", "level": "medium",
+    })]
+    assert not runtime.store.settings()["recording"]
+    assert not runtime.store.rows("SELECT id FROM grants")
+    assert not runtime.reviews.preferences()["consented"]
+    page.reload()
+    expect(page.get_by_text("Let’s check your connection")).to_be_visible()
+    private = "private-user@example.invalid"
+    runtime.store.execute(
+        "INSERT INTO hook_events(timestamp,harness,session_id,tool,decision,reason,paths,rule_id) "
+        "VALUES (?,?,?,?,?,?,?,?)",
+        (datetime.now(timezone.utc).isoformat(), "codex", "test", "Read", "deny", private,
+         json.dumps([private]), "sample"),
+    )
+    expect(page.get_by_text("A protected file was requested")).to_be_visible(timeout=10000)
+    expect(page.get_by_text("Checks seen for 1 of 2 agents")).to_be_visible()
+    expect(page.locator("#page")).not_to_contain_text(private)
+    page.screenshot(path=str(shots / "simple-home.png"), full_page=True)
+    page.get_by_role("button", name="Advanced view").click()
+    expect(page.get_by_role("heading", name="Your agents, at a glance")).to_be_visible()
+    page.get_by_role("button", name="Simple view").click()
+    expect(page.get_by_text("A protected file was requested")).to_be_visible()
+    assert runtime.integration_driver.installs == ["claude", "codex"]
+    # A matching captured session enables a one-off, consented review. Use the
+    # inert CLI protocol fixture and a fake publisher, never a provider or GitHub.
+    fixture = Path(__file__).resolve().parents[1] / "tests/fixtures/review_cli.py"
+    runtime.reviews.driver = LocalReviewDriver(
+        {"claude": [sys.executable, str(fixture), "claude", "finding"]}, launcher=command_prefix(),
+    )
+    sent = []
+
+    def publish(account, _case, text, reserve):
+        reserve()
+        sent.append((account, text))
+        return "https://github.com/uber/ADR/pull/123"
+
+    runtime.community.publisher = publish
+    runtime.store.ingest({
+        "source": "codex", "session_id": "codex_test", "timestamp": datetime.now(timezone.utc).isoformat(),
+        "chat_history": [{"role": "user", "content": "Check a synthetic note " + private, "tools": []}],
+    })
+    page.reload()
+    page.get_by_role("button", name="Review this activity").click()
+    modal = page.get_by_role("dialog", name="Review this activity?")
+    expect(modal.get_by_label("Share this session for one review")).not_to_be_checked()
+    modal.get_by_label("Share this session for one review").check()
+    modal.get_by_role("button", name="Start review").click()
+    expect(page.get_by_text("Synthetic finding", exact=True)).to_be_visible(timeout=15000)
+    assert not runtime.reviews.preferences()["consented"]
+    page.get_by_text("Check the evidence", exact=True).click()
+    page.get_by_role("button", name="Contribute a case").click()
+    page.get_by_role("button", name="Preview public JSON").click()
+    publication = page.get_by_role("dialog", name="Review before publishing")
+    expect(publication).to_be_visible()
+    content = publication.locator("pre").text_content()
+    assert private not in content and "Synthetic finding" not in content
+    assert json.loads(content)["signal"] == "file"
+    assert not sent
+    page.screenshot(path=str(shots / "community-preview.png"))
+    publication.get_by_label("GitHub username").fill("demo")
+    publish_button = publication.get_by_role("button", name="Create public draft PR")
+    publish_button.click()
+    assert not sent
+    publication.get_by_role("checkbox").check()
+    publish_button.click()
+    expect(page.get_by_role("dialog", name="Draft submitted")).to_be_visible()
+    assert sent == [("demo", content)]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
     shots = args.output or Path(tempfile.mkdtemp(prefix="adr-setup-shots-"))
+    shots.mkdir(parents=True, exist_ok=True)
+    for guided in (True, False):
+        run_setup(shots / ("guided" if guided else "advanced"), guided)
+    return 0
+
+
+def run_setup(shots, guided):
     shots.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="adr-setup-qa-") as temporary:
         base = Path(temporary)
@@ -539,6 +637,8 @@ def main():
         home.mkdir()
         with isolated_agent_profile(home):
             runtime = Runtime(prepare_state_dir(base / "state"), SetupNative(), start_collectors=False)
+            if not guided:
+                runtime.store.setting("view_mode", "advanced")
             runtime.integration_driver = SetupPlugins()
             runtime.reviews.driver = NoModel()
             listener = socket.socket()
@@ -574,6 +674,10 @@ def main():
 
                     page.on("request", request_seen)
                     page.goto(f"http://127.0.0.1:{runtime.port}/#ticket={runtime.new_ticket()}")
+                    if guided:
+                        check_guided_setup(page, runtime, writes, shots)
+                        assert not errors and not outside, (errors, outside)
+                        return
                     page.get_by_role("heading", name="Your agents, at a glance", exact=True).wait_for()
                     check_passive_setup(page, runtime, writes, shots)
                     check_capture(page, runtime, shots)

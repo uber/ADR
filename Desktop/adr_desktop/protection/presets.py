@@ -44,8 +44,10 @@ COMMON_PATHS = (
 )
 
 
-def starter_catalog() -> list[dict]:
+def starter_catalog(level="medium") -> list[dict]:
     """Return standard paths, including not-yet-created files; do not inspect contents."""
+    if level not in ("easy", "medium", "hard"):
+        raise ValueError("Choose Easy, Medium or Hard")
     system = platform.system()
     if system not in ("Darwin", "Linux"):
         return []
@@ -62,12 +64,17 @@ def starter_catalog() -> list[dict]:
             ),
             *definitions,
         )
+    if level == "hard":
+        definitions += tuple(
+            (folder.lower(), folder, "directory", folder, "Ask before an agent accesses personal files.")
+            for folder in ("Desktop", "Documents", "Downloads")
+        )
     return [
         {
             "key": key,
             "path": str(home / relative),
             "kind": kind,
-            "action": "block",
+            "action": "ask" if level == "easy" or key in ("desktop", "documents", "downloads") else "block",
             "label": label,
             "description": description,
         }
@@ -75,7 +82,7 @@ def starter_catalog() -> list[dict]:
     ]
 
 
-def starter_preview(snapshot: dict) -> dict:
+def starter_preview(snapshot: dict, level=None) -> dict:
     """Keep existing choices, including Ask rules inside a proposed Block folder."""
     home = Path.home().resolve()
     rules = list(snapshot["rules"]) + [
@@ -89,8 +96,10 @@ def starter_preview(snapshot: dict) -> dict:
         except (OSError, RuntimeError, ValueError):
             review_required += 1
     items = []
-    for candidate in starter_catalog():
-        item = {**candidate, "state": "available", "note": "Block direct file-tool access"}
+    for candidate in starter_catalog(level or snapshot.get("starter_level", "medium")):
+        item = {**candidate, "state": "available", "note": (
+            "Ask before access" if candidate["action"] == "ask" else "Block direct file-tool access"
+        )}
         if review_required:
             item.update(state="unavailable", note="An existing rule has an unreadable path; review it first.")
             items.append(item)

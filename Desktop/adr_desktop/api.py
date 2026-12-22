@@ -24,6 +24,7 @@ from .detection.inline.credentials import KINDS, detect_credentials
 from .detection.inline.feed.api_v1 import MAX_FEED_BYTES
 from .detection.review.contracts import ReviewError
 from .evaluate import evaluate_operation
+from .guidance import recent_interventions
 from .hook_health import inspect_hooks
 from .integrations.agents import HARNESS_LABELS
 from .integrations.events import codex_scope, event_fields
@@ -50,6 +51,7 @@ class Preferences(Input):
     history_days: int | None = Field(default=None, ge=1, le=30)
     inventory_enabled: bool | None = None
     onboarding_complete: bool | None = None
+    view_mode: Literal["simple", "advanced"] | None = None
 
     @field_validator("interval_seconds")
     @classmethod
@@ -196,9 +198,30 @@ class ReviewPreferences(Input):
     projects: list[str] | None = Field(default=None, max_length=30)
 
 
+class OneTimeReview(Input):
+    provider: Literal["claude", "codex"]
+    confirm_share: bool = Field(strict=True)
+    digest: str = Field(pattern=r"^[a-f0-9]{64}$")
+    revision: str = Field(pattern=r"^[a-f0-9]{32}$")
+
+
 class ReviewStart(Input):
     session_id: str = Field(min_length=1, max_length=128)
     request_id: str = Field(min_length=32, max_length=36)
+    intervention: str | None = Field(default=None, pattern=r"^[a-z]+:[1-9][0-9]{0,18}$")
+    once: OneTimeReview | None = None
+
+
+class ReportPreview(Input):
+    job_id: str = Field(pattern=r"^[a-f0-9]{32}$")
+    index: int = Field(strict=True, ge=0, lt=20)
+    include_log: bool = Field(default=False, strict=True)
+
+
+class ReportPublish(Input):
+    ticket: str = Field(pattern=r"^[a-f0-9]{32}$")
+    account: str = Field(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9-]{0,38}$")
+    confirm_public: bool = Field(strict=True)
 
 
 class ClaudeUsageWindow(Input):
@@ -232,6 +255,12 @@ class CredentialUseSession(Input):
 
 
 Harness = Literal["claude", "codex", "opencode", "copilot"]
+
+
+class GuidedSetup(Input):
+    view: Literal["simple", "advanced"]
+    level: Literal["easy", "medium", "hard"]
+    agents: list[Harness] = Field(min_length=1, max_length=4)
 
 
 class ReadTestResult(Input):
@@ -424,6 +453,25 @@ def create_app(runtime) -> FastAPI:
     def status():
         return runtime.status()
 
+    @app.post("/api/setup", dependencies=[Depends(require_owner)])
+    def guided_setup(body: GuidedSetup):
+        # First connection only. Do not let a stale tab reinstall a plugin,
+        # change an existing grant, or reset customized rules.
+        with runtime.enrollment_lock, runtime.integration_lock:
+            status = runtime.status()
+            available = {h["harness"] for h in status["hooks"] if h["available"]}
+            if not status["protection"]["include_starter"] or not set(body.agents) <= available:
+                raise HTTPException(409, "Your setup changed. Refresh to review your agents.")
+            choices = {key: {"protection_only": True, "allow_context": False, "expected_revision": ""}
+                       for key in body.agents}
+            result = agent_plugins.connect_all(
+                runtime, choices=choices, driver=getattr(runtime, "integration_driver", None),
+                include_starter=True, starter_level=body.level,
+            )
+            runtime.store.setting("view_mode", body.view)
+            runtime.store.setting("onboarding_complete", True)
+            return result
+
     @app.get("/api/threats", dependencies=[Depends(require_owner)])
     def threat_status():
         return runtime.threats.status()
@@ -431,6 +479,25 @@ def create_app(runtime) -> FastAPI:
     @app.get("/api/reviews", dependencies=[Depends(require_owner)])
     def reviews():
         return runtime.reviews.status()
+
+    @app.get("/api/guidance", dependencies=[Depends(require_owner)])
+    def guidance():
+        return {"events": recent_interventions(runtime.store)}
+
+    @app.post("/api/community/preview", dependencies=[Depends(require_owner)])
+    def preview_report(body: ReportPreview):
+        return runtime.community.preview(body.job_id, body.index, body.include_log)
+
+    @app.post("/api/community/publish", dependencies=[Depends(require_owner)])
+    def publish_report(body: ReportPublish):
+        if not body.confirm_public:
+            raise HTTPException(400, "Confirm public disclosure of this candidate first.")
+        if not runtime.community.publishing.acquire(blocking=False):
+            raise HTTPException(409, "Another submission is in progress.")
+        try:
+            return runtime.community.publish(body.ticket, body.account)
+        finally:
+            runtime.community.publishing.release()
 
     @app.patch("/api/reviews/settings", dependencies=[Depends(require_owner)])
     def review_settings(body: ReviewPreferences):
@@ -456,7 +523,15 @@ def create_app(runtime) -> FastAPI:
 
     @app.post("/api/reviews/start", dependencies=[Depends(require_owner)])
     def review_start(body: ReviewStart):
-        return runtime.reviews.start(body.session_id, body.request_id)
+        context = None
+        if body.intervention:
+            context = next((item["kind"] for item in recent_interventions(runtime.store)
+                            if item["session_id"] == body.session_id and
+                            f"{item['kind']}:{item['id']}" == body.intervention), None)
+            if not context:
+                raise HTTPException(409, "This activity changed. Review the current session first.")
+        return runtime.reviews.start(body.session_id, body.request_id, intervention=context,
+                                     once=body.once.model_dump() if body.once else None)
 
     @app.post("/api/reviews/{identifier}/cancel", dependencies=[Depends(require_owner)])
     def review_cancel(identifier: str, _body: Input):
@@ -1337,7 +1412,7 @@ def create_app(runtime) -> FastAPI:
 
     @app.get("/assets/{name}")
     def asset(name: str):
-        if name not in ("app.js", "styles.css", "sessions.css", "icon.svg"):
+        if name not in ("app.js", "guide.js", "styles.css", "guide.css", "sessions.css", "icon.svg"):
             raise HTTPException(404)
         return FileResponse(web_dir / name)
 

@@ -2,7 +2,8 @@
 
 ## Start with protection only
 
-Choose **Setup & settings → Agents → Connect agents**. Select the detected agents
+Use the three-step setup on a new device, or in Advanced choose
+**Setup & settings → Agents → Connect agents**. Select the detected agents
 you want to protect and click **Connect**. A new profile includes
 [starter file rules](DEFAULT_PROTECTION.md). Existing agents aren't reconfigured.
 Restart selected agents and review their native trust prompts.

@@ -1,3 +1,5 @@
+import { createGuide } from "./guide.js";
+
 const root = document.querySelector("#app");
 const state = { csrf: "", status: null, route: location.pathname, ...sessionQueryState(location.search) };
 const glyphs = {
@@ -533,7 +535,7 @@ async function overview() {
             await render();
           } catch { control.disabled = false; }
         }, { variant: "quiet" }))) : null;
-  const heading = pageHeading("", "Your agents, at a glance", "Your local agent history and the protections you choose.");
+  const heading = pageHeading("", "Your agents, at a glance", "Your local agent history and the protections you choose.", guide.switchButton());
   const warnings = captureBanner(state.status.collector);
   const privacy = el("div", { class: "page-footnote" }, icon("lock"),
     "Collected history stays on this device. No LLM key is needed for Insights.");
@@ -1514,7 +1516,7 @@ function starterProtectionCard(starter) {
         el("div", {}, el("strong", {}, item.label), el("code", { class: "path" }, item.path),
           el("p", { class: "small muted" }, item.description),
           ["custom", "unavailable"].includes(item.state) && el("p", { class: "small muted" }, item.note)),
-        tag(item.state === "available" ? "Block" : item.state === "covered" ?
+        tag(item.state === "available" ? (item.action === "ask" ? "Ask first" : "Block") : item.state === "covered" ?
           (item.existing_action === "block" ? "Block rule kept" : "Ask first kept") :
           item.state === "custom" ? "Custom rule kept" : "Review manually",
           item.state === "available" ? "red" : item.state === "covered" && item.existing_action === "block" ? "green" : "amber")))),
@@ -2198,7 +2200,8 @@ async function reviewsPage() {
         el("blockquote", { class: "review-evidence" }, finding.evidence),
         el("p", { class: "small muted" }, `Message ${number(finding.message_index + 1)} · ${finding.confidence} confidence`),
         el("p", { class: "review-suggestion" }, finding.suggestion),
-        link("View in session", `/sessions/${encodeURIComponent(job.session_id)}?find=${encodeURIComponent(finding.evidence.slice(0, 180))}`))),
+        el("div", { class: "actions" }, link("View in session", `/sessions/${encodeURIComponent(job.session_id)}?find=${encodeURIComponent(finding.evidence.slice(0, 180))}`),
+          guide.contribute(job, index)))),
       el("div", { class: "review-job-footer" },
         !job.coverage.evidence_deleted && link("Open session", `/sessions/${encodeURIComponent(job.session_id)}`),
         muted(`${number(job.coverage.included_messages)} of ${number(job.coverage.total_messages)} messages included`),
@@ -2860,7 +2863,7 @@ async function settingsPage() {
         icon("activity"), el("div", {}, el("strong", {}, item.summary), muted(item.kind.replaceAll("_", " "))),
         muted(ago(item.timestamp))))) : el("div", { class: "small-empty" }, "No changes yet.")));
   return [
-    pageHeading("", "Setup & settings"),
+    pageHeading("", "Setup & settings", null, guide.switchButton()),
     agentIntegrationCard(),
     el("section", { class: "card" },
       el("div", { class: "setup-status-row" },
@@ -2929,7 +2932,9 @@ async function render() {
   }, 250);
   try {
     let content;
-    if (route === "/") content = await overview();
+    root.classList.toggle("guided", guide.shown());
+    if (guide.shown()) content = await guide.page();
+    else if (route === "/") content = await overview();
     else if (route === "/sessions") content = await sessionsPage();
     else if (route === "/history") {
       history.replaceState({}, "", "/sessions"); state.route = "/sessions";
@@ -2995,7 +3000,7 @@ async function boot() {
         const old = state.status;
         await loadStatus();
         if (["/", "/approvals", "/credentials", "/protection", "/inventory", "/threats", "/reviews", "/settings"].includes(state.route) &&
-          !document.querySelector("dialog[open]") && !state.threatsPending && !state.reviewPending && !state.capturePending && (
+          !document.querySelector("dialog[open]") && !guide.busy() && !state.threatsPending && !state.reviewPending && !state.capturePending && (
           old.pending !== state.status.pending ||
           old.prompt_blocks !== state.status.prompt_blocks ||
           old.collector.recording !== state.status.collector.recording ||
@@ -3006,12 +3011,15 @@ async function boot() {
           hookConnectionState(old.hooks) !== hookConnectionState(state.status.hooks) ||
           JSON.stringify(old.protection) !== JSON.stringify(state.status.protection) ||
           JSON.stringify(old.threats) !== JSON.stringify(state.status.threats)
-          || (["/", "/reviews"].includes(state.route) && JSON.stringify(old.reviews) !== JSON.stringify(state.status.reviews))
+          || ((guide.shown() || ["/", "/reviews"].includes(state.route)) && JSON.stringify(old.reviews) !== JSON.stringify(state.status.reviews))
           || (["/", "/settings"].includes(state.route) && JSON.stringify(old.settings) !== JSON.stringify(state.status.settings))
-          || (state.route === "/settings" && await updateStatusChanged())
+          || ((guide.shown() || state.route === "/settings") && await updateStatusChanged())
         )) await render();
       } catch { state.connected = false; updateChrome(); }
     }, 4000);
   } catch (error) { disconnected(error.message); }
 }
+const guide = createGuide({ state, api, el, icon, button, link, tag, sourceMark, dialog, field, checkboxField,
+  loadStatus, render, navigate, notice, time, activeAgent, connectedAgent, connectAgents, toggleCapture,
+  updateSettings, captureBanner });
 boot();

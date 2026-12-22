@@ -79,6 +79,8 @@ def main():
             assert call("GET", "/assets/app.js", authenticated=False)[0] == 200
             assert b"Security reviews" in call("GET", "/assets/app.js", authenticated=False)[1]
             assert b"Malicious artifacts" in call("GET", "/assets/app.js", authenticated=False)[1]
+            assert b"Connect & protect" in call("GET", "/assets/guide.js", authenticated=False)[1]
+            assert b".guide-hero" in call("GET", "/assets/guide.css", authenticated=False)[1]
             assert call("GET", "/reviews", authenticated=False)[0] == 200
             assert call("GET", "/api/reviews", authenticated=False)[0] == 401
             review_status, review_body = call("GET", "/api/reviews")

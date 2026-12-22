@@ -35,6 +35,7 @@ struct MenuSnapshot: Equatable {
     }
 
     let agents: [Agent]
+    let simple: Bool
     var activeAgents: [Agent] { agents.filter { $0.check == .active } }
     var needsAttention: Bool {
         agents.contains { [Agent.Check.repair, .unavailable, .update, .restart].contains($0.check) }
@@ -56,6 +57,9 @@ struct MenuSnapshot: Equatable {
               let hooks = value["hooks"] as? [[String: Any]],
               let pending = value["pending"] as? Int, pending >= 0 else { return nil }
         agents = hooks.compactMap { Agent($0, rulesEnabled: enabled) }
+        let settings = value["settings"] as? [String: Any]
+        let view = settings?["view_mode"] as? String
+        simple = view == "simple" || (view == "welcome" && settings?["onboarding_complete"] as? Bool != true)
         rulesEnabled = enabled
         ruleCount = count
         self.recording = recording
@@ -90,6 +94,12 @@ enum MenuStatus: Equatable {
             if snapshot.pending == 1 { return "1 credential request pending" }
             if snapshot.pending > 1 { return "\(snapshot.pending) credential requests pending" }
             if let warning = snapshot.captureWarning { return warning }
+            if snapshot.simple {
+                if snapshot.agents.isEmpty { return "Not connected" }
+                if !snapshot.rulesEnabled { return "File rules paused" }
+                if snapshot.needsAttention || snapshot.ruleCount == 0 { return "Check protection" }
+                if snapshot.activeAgents.isEmpty { return "No recent checks" }
+            }
             return "Running locally"
         }
     }

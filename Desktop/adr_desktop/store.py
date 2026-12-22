@@ -242,6 +242,9 @@ class Store(Database):
         self.db.commit()
         if __import__("os").name != "nt":
             self.path.chmod(0o600)
+        # An upgrade is not a new install, even if the old introduction wasn't dismissed.
+        if not self.one("SELECT 1 FROM settings LIMIT 1"):
+            self.setting("view_mode", "welcome")
         for key, value in DEFAULT_SETTINGS.items():
             with self.transaction() as connection:
                 connection.execute("INSERT OR IGNORE INTO settings VALUES (?,?)", (key, canonical(value)))

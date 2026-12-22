@@ -26,6 +26,22 @@ the distinction between a development artifact and a public release.
 
 ## Start with what you need
 
+New profiles start with three choices: how much guidance you want, a
+[protection level](docs/DEFAULT_PROTECTION.md), and **Connect & protect** for
+the detected agents you select. Restart those agents and review their own
+trust prompts. Setup doesn't start capture, share history, or run AI reviews.
+
+**Simple view** explains recent interventions in plain language, shows which
+agents have actually reported checks, and suggests what to do next. Alerts are
+in-app, not macOS push notifications. An intervention isn't proof of an attack.
+**Advanced view** retains the full workspace. Existing profiles stay in Advanced;
+choose **Simple view** on Overview or Setup & settings to switch without changing
+your protection settings.
+
+With a matching captured session, **Review this activity** can ask an agent for
+a [one-time review](docs/SECURITY_REVIEWS.md). Sharing a de-identified
+[community candidate](../Community/Threats/README.md) is a separate, optional step.
+
 **Setup & settings** is the home for capture and agent connections:
 
 - **Local capture** builds searchable history without installing an agent plugin.
@@ -190,7 +206,7 @@ Advanced → Custom artifact list**.
   including requests that were allowed after approval. Routine passed checks
   remain available for hook health and local auditing without filling the page
   or repeatedly closing its controls.
-- First-time setup includes Block rules for standard
+- First-time setup uses your chosen level for standard
   Keychain, SSH/GPG, cloud, Kubernetes, Git, and package-registry credential
   paths. Existing profiles can use **Add starter protections** in File protection.
   Existing choices stay intact. The onboarding card disappears afterward;

@@ -1,7 +1,17 @@
 # Starter file protection
 
-On a new profile, **Setup & settings → Connect agents** includes starter **Block**
-rules when you confirm protection and at least one connection succeeds. Launching
+Guided setup applies your choice when you confirm **Connect & protect** and
+at least one agent connects. The level changes actual file rules, not the view:
+
+| Level | When to choose it | Supported file operations |
+| --- | --- | --- |
+| Easy | You want to decide each time | Ask first for standard credential locations. |
+| Medium (recommended) | Everyday work | Block access to those locations without asking. |
+| Hard | Unfamiliar projects | Medium plus Ask first for Desktop, Documents and Downloads. |
+
+All levels retain the other local checks, including known harmful software.
+Additional checks can still deny a request. The separate **Connect agents**
+flow in Advanced uses Medium on a fresh profile. Launching
 or updating ADR never adds rules or installs hooks. Existing connections, custom
 rules, paused protection and previously removed starter rules are left alone.
 
@@ -11,7 +21,7 @@ The API requires a hook configured for the same ADR profile.
 
 ## Included paths
 
-The macOS set has 13 paths. Linux uses the same set except for macOS Keychain
+The macOS credential set has 13 paths. Linux uses the same set except for macOS Keychain
 files. Windows starter paths and native Windows enforcement are not included
 in this preview.
 

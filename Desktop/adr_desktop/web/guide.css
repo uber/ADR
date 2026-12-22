@@ -1,0 +1,54 @@
+/* A focused home on the same local workspace. Keep the connection indicator. */
+.guided .sidebar, .guided #configured-agents, .guided .topbar:not(:has(.offline)) { display: none; }
+.guided .workspace { margin: 0; background: radial-gradient(ellipse at 50% -160px, var(--accent-soft), transparent 65%); }
+.guided main#page { padding: 0 22px 40px; max-width: 796px; }
+.guide { line-height: 1.55; }
+.guide-header, .guide-header > div, .guide-foot, .guide-agent, .guide-meta, .guide-bottom { display: flex; align-items: center; gap: 10px; }
+.guide-header { justify-content: space-between; padding: 28px 0; }
+.guide-header > div { font-size: 21px; font-weight: 740; letter-spacing: -.7px; }
+.guide h1 { font-size: clamp(24px, 4vw, 32px); line-height: 1.18; letter-spacing: -.9px; outline: none; }
+.guide h2 { font-size: 17px; letter-spacing: -.35px; }
+.guide p { font-size: 14px; margin: 8px 0 0; color: var(--muted); overflow-wrap: anywhere; }
+.guide-setup, .guide-hero, .guide-panel { padding: clamp(20px, 4vw, 34px); background: var(--surface); border: 1px solid var(--line); border-radius: 20px; box-shadow: var(--shadow); margin-bottom: 16px; }
+.guide-setup { margin-top: min(6vh, 54px); }
+.guide-progress { display: flex; gap: 6px; margin-bottom: 26px; }
+.guide-progress i { height: 4px; background: var(--line); border-radius: 4px; flex: 1; }
+.guide-progress .done { background: var(--accent); }
+.guide-setup .eyebrow { font-size: 11px; }
+.guide-setup > p:first-of-type { margin-bottom: 24px; max-width: 63ch; }
+.guide-option { display: grid; grid-template-columns: auto minmax(0,1fr) auto; align-items: center; gap: 16px; width: 100%; color: var(--text); text-align: left; background: var(--surface-soft); border-radius: 14px; border: 1px solid var(--line); padding: 19px; margin-top: 12px; }
+.guide-option:hover, .guide-option:focus-visible { border-color: var(--accent); background: var(--accent-soft); }
+.guide-option > .icon { width: 21px; height: 21px; color: var(--accent); }
+.guide-option strong { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 16px; font-weight: 640; }
+.guide-option b, .guide-option span span:not(.tag) { display: block; font-size: 13px; line-height: 1.55; margin-top: 4px; }
+.guide-option b { font-weight: 560; color: var(--accent); }
+.guide-option span span:not(.tag) { color: var(--muted); }
+.guide-setup .checkbox-field { margin-bottom: 8px; }
+.guide-setup .checkbox-copy > span { font-size: 14px; }
+.guide-setup > .button { margin-top: 20px; width: 100%; min-height: 46px; font-size: 14px; }
+.guide-foot { justify-content: space-between; margin-top: 12px; }
+.guide-foot .button:last-child { margin-left: auto; }
+.guide-bottom { justify-content: center; font-size: 12px; color: var(--muted); padding: 12px 0; }
+.guide-bottom svg { flex-shrink: 0; }
+.guide-hero, .guide-tip { display: flex; align-items: flex-start; gap: 20px; }
+.guide-hero.live, .guide-tip { background: var(--accent-soft); }
+.guide-hero > .icon { color: var(--accent); width: 44px; height: 44px; flex-shrink: 0; }
+.guide-hero .button, .guide-event .button { margin-top: 16px; }
+.guide-agent { padding: 14px 0; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.guide-agent .tag { margin-left: auto; font-size: 11px; }
+.guide-event { padding: 18px 0 8px; }
+.guide-event h3 { font-size: 16px; margin-top: 10px; overflow-wrap: anywhere; }
+.guide-meta { color: var(--accent); font-size: 12px; }
+.guide-panel summary, .guide-panel a { display: block; cursor: pointer; color: var(--accent); margin-top: 12px; font-size: 13px; font-weight: 590; }
+.guide-panel summary { display: list-item; }
+.guide-event blockquote { overflow-wrap: anywhere; border-left: 3px solid var(--line); padding-left: 14px; margin: 14px 0; }
+.guide-tip { border-radius: 14px; padding: 20px 24px; margin: 16px 0; }
+.guide-tip .icon { color: var(--accent); flex-shrink: 0; }
+@media(max-width: 560px) {
+  .guided main#page { padding: 0 12px 32px; }
+  .guide-setup { margin-top: 0; }
+  .guide-header { padding: 18px 8px; }
+  .guide-option { padding: 13px; gap: 10px; }
+  .guide-hero { flex-direction: column; gap: 10px; }
+  .guide-hero > .icon { width: 28px; height: 28px; }
+}

@@ -242,6 +242,13 @@ enum NativeSelfTests {
         }
         status["hooks"] = [["installed": false, "name": "Codex", "harness": "codex"]]
         try require(try snapshot().agents.isEmpty)
+        try require(!ready.simple)
+        status["settings"] = ["view_mode": "simple"]
+        status["collector"] = ["recording": false]
+        let simple = try snapshot()
+        try require(simple.simple && MenuStatus.running(simple).summary == "Not connected")
+        status["settings"] = ["view_mode": "welcome", "onboarding_complete": false] as [String: Any]
+        try require(try snapshot().simple)
         status["collector"] = [:] as [String: Any]
         try require(MenuSnapshot(status) == nil)
         try require(MenuStatus.reconnecting.barTitle == " ADR !")

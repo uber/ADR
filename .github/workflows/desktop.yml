@@ -46,7 +46,7 @@ jobs:
           import playwright
 
           node = Path(playwright.__file__).parent / "driver" / "node"
-          for source in ("adr_desktop/web/app.js", "adr_desktop/adapters/opencode.js"):
+          for source in ("adr_desktop/web/app.js", "adr_desktop/web/guide.js", "adr_desktop/adapters/opencode.js"):
               subprocess.run([str(node), "--check", source], check=True)
           PY
       - name: Workflow lint

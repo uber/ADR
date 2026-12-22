@@ -152,7 +152,8 @@ containers = ["adr_desktop"]
 # Every module in adr_desktop is listed, so a new one fails here until it is placed in a layer.
 exhaustive = true
 layers = [
-    """__main__ : access_status : agent_plugins : api : approval_queue : cli : collector : config :
+    """__main__ : access_status : agent_plugins : api : approval_queue : cli : collector : community_reports :
+    config : guidance :
     conversation_view : credential_activity : evaluate : guard : hook_health : hooks : local_client : mcp_server :
     mcp_trust : native : prompt_guard : protection_check : runtime : security_reviews : store : threat_feed :
     threat_protection""",

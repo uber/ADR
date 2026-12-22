@@ -6,6 +6,7 @@ import math
 import threading
 import time
 import uuid
+from itertools import chain
 
 from ...storage.clock import utcnow
 from ...storage.files import canonical
@@ -25,13 +26,21 @@ class ReviewInputError(ValueError):
     """No evidence was dispatched; automatic work may move to another snapshot."""
 
 
-def evidence_for(session, max_tokens):
+def evidence_for(session, max_tokens, intervention=None):
     history = session["payload"].get("chat_history", [])
     if not isinstance(history, list) or not history:
         raise ReviewInputError("This session has no captured messages to review")
     budget = min(28000, max(2000, max_tokens * 2))
     messages, used = [], 0
-    for index, message in enumerate(history):
+    # A recent intervention may be late in a long session. Include the initial
+    # request and prioritize recent messages, keeping original evidence indices.
+    order = range(len(history))
+    if intervention:
+        order = chain((0,), range(len(history) - 1, 0, -1))
+    for index in order:
+        if len(messages) >= 200:
+            break
+        message = history[index]
         if not isinstance(message, dict):
             continue
         item = {
@@ -41,7 +50,7 @@ def evidence_for(session, max_tokens):
             "tools": message.get("tools", []),
         }
         size = len(canonical(item).encode())
-        if used + size > budget or len(messages) >= 200:
+        if used + size > budget:
             continue
         used += size
         messages.append(item)
@@ -49,6 +58,7 @@ def evidence_for(session, max_tokens):
         raise ReviewInputError(
             "The captured messages exceed this review's input budget; increase its token limit"
         )
+    messages.sort(key=lambda row: row["message_index"])
     coverage = {
         "total_messages": len(history),
         "included_messages": len(messages),
@@ -57,6 +67,8 @@ def evidence_for(session, max_tokens):
         "capture_partial": bool(session.get("partial")),
         "input_bytes": used,
     }
+    if intervention:
+        coverage["reported_intervention"] = intervention
     text = PROMPT + "\n" + canonical({"coverage": coverage, "messages": messages})
     return text, coverage, {m["message_index"]: canonical(m) for m in messages}
 
@@ -233,7 +245,7 @@ class ReviewCoordinator:
             "latest": self.store.one(SQL["job_latest"]),
         }
 
-    def start(self, session_id, request_id, *, automatic=False):
+    def start(self, session_id, request_id, *, automatic=False, intervention=None, once=None):
         try:
             uuid.UUID(request_id)
         except (ValueError, AttributeError, TypeError):
@@ -247,14 +259,24 @@ class ReviewCoordinator:
             if self.stop.is_set() or self.active:
                 raise ValueError("A review is already running or ADR is shutting down")
             settings = self.preferences()
-            if not settings["consented"]:
+            if once is not None:
+                if (automatic or not intervention or once["confirm_share"] is not True
+                        or once["revision"] != settings["revision"]):
+                    raise ValueError("Confirm this review and the selected provider again")
+                # This job only: no change to sharing consent, idle work, budgets
+                # or the configured agent. Never transfer paid consent across agents.
+                if once["provider"] != settings["provider"]:
+                    settings = {**settings, "provider": once["provider"], "model": "", "allow_paid": False}
+            elif not settings["consented"]:
                 raise ValueError("Set up Security reviews and approve evidence sharing first")
             session = self.sessions.session(session_id)
             if not session:
                 raise ValueError("Captured session not found")
+            if once is not None and once["digest"] != session["digest"]:
+                raise ValueError("The session changed. Review the new activity before sending.")
             if automatic and (not settings["background"] or session["project"] not in settings["projects"]):
                 raise ValueError("This project is not enabled for idle reviews")
-            prompt, coverage, evidence = evidence_for(session, settings["max_tokens"])
+            prompt, coverage, evidence = evidence_for(session, settings["max_tokens"], intervention)
             if self.withheld(prompt, settings["provider"]):
                 raise ReviewInputError(
                     "This review contains credentials or could not be checked; no evidence was sent"
