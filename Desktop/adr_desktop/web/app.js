@@ -226,6 +226,10 @@ function shell() {
     event.preventDefault(); document.querySelector("#page").focus({ preventScroll: true });
   } }, "Skip to content"), sidebar, el("div", { class: "workspace" }, topbar,
     el("main", { id: "page", tabindex: "-1" })));
+  if (state.status.source_lab) {
+    document.querySelector(".workspace").prepend(el("div", { class: "source-lab" },
+      "ADR · Source lab — Sample data only. Not connected to your Mac’s agents."));
+  }
   // Agent names can wrap in narrow windows. Keep anchored/focused content
   // clear of the sticky header without reading layout during render.
   new ResizeObserver(([entry]) => {
@@ -2730,8 +2734,9 @@ function updateSettings(updates) {
       el("p", { class: "small muted" }, updates.error ? "Updater status unavailable. Try again after reopening settings." :
         "This build uses manual updates. Install a CI preview or an update-capable distribution to enable checks."),
       el("a", { class: "button secondary", href: "https://github.com/uber/ADR/releases?q=desktop", target: "_blank", rel: "noopener noreferrer" }, "View releases", icon("arrow"))));
-  const modes = { manual: "Manual", notify: "Check and notify", automatic: "Download and install when idle" };
   const github = updates.provider === "github";
+  const modes = { manual: "Manual", notify: "Check and notify" };
+  if (!github) modes.automatic = "Download and install when idle";
   const channels = github ? { preview: "Developer Preview" } : { stable: "Stable", preview: "Developer Preview" };
   function preferences() {
     dialog("Update preferences", "Update checks contact GitHub. ADR does not upload your activity or credentials.", fields => {
@@ -2742,7 +2747,7 @@ function updateSettings(updates) {
         "Stable checks daily. Preview checks hourly and may include experimental changes. Switching never downgrades ADR."));
       fields.append(
         field("Updates", options("mode", modes), github ?
-          "Scheduled checks run hourly without GitHub sign-in. ADR verifies GitHub builds and restarts after five idle minutes in automatic mode. Previews aren’t notarized; macOS may ask for approval." :
+          "Check and notify looks for builds hourly without GitHub sign-in. Previews download and install only when you choose Update & Restart." :
           "Automatic mode installs signed updates on quit or restarts ADR after five idle minutes when no approvals or active work are detected."));
       if (github && !updates.can_install) fields.append(el("p", { class: "small muted" },
         "To install updates, put ADR.app in a writable folder inside your home directory, such as ~/Applications."));
@@ -2754,7 +2759,9 @@ function updateSettings(updates) {
   const build = updates.install_build;
   const headline = updates.ready && build ? `Build ${build} ready to install` :
     updates.message || (updates.busy ? "Update in progress" : "Check for updates");
-  const hint = updates.issue || (build ? (updates.ready && updates.mode === "automatic" ?
+  const hint = updates.issue || (build ? (github ?
+    "This preview isn’t notarized. macOS may ask for approval or block the launch." :
+    updates.ready && updates.mode === "automatic" ?
     "ADR will restart after five idle minutes, or you can restart it now." :
     "ADR will verify the update and restart. Your update preferences won’t change.") :
     `Last check: ${time(updates.last_check)}`);

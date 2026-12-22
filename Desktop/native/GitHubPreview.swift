@@ -118,10 +118,27 @@ private final class PreviewTransport: NSObject, URLSessionTaskDelegate {
     }
 }
 
+// This provider can schedule discovery, never an installation. Keep its
+// preferences separate from Sparkle, even when Sparkle uses a preview feed.
+enum PreviewMode: String {
+    case manual, notify
+
+    static let key = "ADRPreviewMode"
+
+    static func load(_ defaults: UserDefaults) -> Self {
+        let saved = defaults.string(forKey: key)
+        if saved == "automatic" {
+            defaults.set(Self.notify.rawValue, forKey: key)
+            return .notify
+        }
+        return Self(rawValue: saved ?? "") ?? .manual
+    }
+}
+
 @MainActor final class GitHubPreview {
     private let app = Bundle.main.bundleURL
     private let current: Int
-    private var mode = UpdateMode(rawValue: UserDefaults.standard.string(forKey: "ADRPreviewMode") ?? "") ?? .manual
+    private var mode: PreviewMode
     private var lastCheck: Date?
     private var busy = false
     private var message = "Not checked yet"
@@ -143,10 +160,10 @@ private final class PreviewTransport: NSObject, URLSessionTaskDelegate {
               let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String,
               let build = Int(version), build > 0 else { return nil }
         current = build
+        mode = PreviewMode.load(.standard)
     }
 
     var readyBuild: String? { candidate == nil ? nil : available.map { String($0.number) } }
-    var automatic: Bool { mode == .automatic }
     var status: [String: Any] {
         var value: [String: Any] = ["available": true, "provider": "github", "channel": "preview",
             "mode": mode.rawValue, "can_install": canInstall, "can_check": !busy && candidate == nil,
@@ -162,11 +179,11 @@ private final class PreviewTransport: NSObject, URLSessionTaskDelegate {
 
     func configure(_ arguments: [String: Any]) -> Bool {
         guard !busy, arguments["channel"] as? String == "preview", let raw = arguments["mode"] as? String,
-              let selection = UpdateMode(rawValue: raw), selection != .automatic || canInstall else { return false }
+              let selection = PreviewMode(rawValue: raw) else { return false }
         if let candidate { try? FileManager.default.removeItem(at: candidate.app.deletingLastPathComponent()) }
         candidate = nil; available = nil; lastCheck = nil; message = "Not checked yet"
         mode = selection
-        UserDefaults.standard.set(mode.rawValue, forKey: "ADRPreviewMode")
+        UserDefaults.standard.set(mode.rawValue, forKey: PreviewMode.key)
         return true
     }
 
@@ -180,10 +197,7 @@ private final class PreviewTransport: NSObject, URLSessionTaskDelegate {
                     message = "Up to date"; return
                 }
                 available = build
-                guard canInstall else { message = moveHint; return }
-                guard automatic else { message = "Preview build \(build.number) available"; return }
-                message = "Downloading and verifying build \(build.number)…"
-                await stage(build)
+                message = canInstall ? "Preview build \(build.number) available" : moveHint
             } catch PreviewBuild.Issue.unavailable { message = "No public Desktop Preview yet" }
             catch PreviewBuild.Issue.mismatch { message = "Preview verification failed. Nothing installed." }
             catch { message = "Could not fetch the preview. Try again later." }
@@ -217,7 +231,7 @@ private final class PreviewTransport: NSObject, URLSessionTaskDelegate {
     }
 
     func checkIfDue() {
-        if mode != .manual && Date().timeIntervalSince(lastCheck ?? .distantPast) >= 3600 {
+        if mode == .notify && Date().timeIntervalSince(lastCheck ?? .distantPast) >= 3600 {
             _ = check()
         }
     }
@@ -238,10 +252,6 @@ private final class PreviewTransport: NSObject, URLSessionTaskDelegate {
     func failed() {
         busy = false; installing = false; candidate = nil; available = nil
         message = "Could not install the preview. Check your installation and macOS permissions."
-        if automatic {
-            mode = .manual
-            UserDefaults.standard.set(mode.rawValue, forKey: "ADRPreviewMode")
-        }
     }
 
     func close() {

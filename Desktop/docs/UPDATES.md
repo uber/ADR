@@ -17,8 +17,8 @@ An explicit restart skips the five-minute device and recent hook inactivity
 timers. ADR still checks for active work and pending approvals before installing.
 If blocked, finish the task and click again. **Restart local service only**
 restarts the background process, not the app, and never applies an update.
-Previews 22 and 23 lack the button: leave ADR running with the menu closed
-until idle or use the [manual update instructions](CI.md#updating-a-community-preview).
+Previews 22 and 23 lack the button. For those builds, see the
+[manual update instructions](CI.md#updating-a-community-preview).
 
 ## Developer Preview
 
@@ -28,11 +28,21 @@ a writable folder under your home directory such as `~/Applications`. Choose:
 
 - **Manual** (default): select **Check now** or **ADR → … → Check for Updates**.
 - **Check and notify**: check hourly and show availability in the menu and settings.
-- **Download and install when idle**: check hourly and stage an eligible build.
-  Changing mode cancels a pending install. Keep ADR running; a quit before idle
-  discards the staged build. ADR requests a normal macOS relaunch after five
-  idle minutes under the same activity checks described below. No administrator
-  access, OS security overrides, or login changes. macOS can refuse a launch.
+  This checks metadata only. It never downloads the app, replaces it or restarts ADR.
+
+**Only Update & Restart initiates a preview installation.** A blocked or
+expired request needs another click, even if ADR subsequently becomes idle.
+This does not change the separate signed distribution updater.
+
+**Upgrading from previews 22–29:** If the running app is set to **Download
+and install when idle**, change it to **Check and notify** and save now to
+discard any pending automatic install. The new policy only takes effect when
+the updated app runs. On its first launch the updated preview also migrates
+the old automatic preference to notify. Manual and notify stay unchanged.
+The app remains ad-hoc signed and not notarized. macOS may still warn or
+refuse an explicit installation. Don't disable Gatekeeper or remove quarantine.
+To test UI or backend changes without replacing the app, use the
+[source lab](COMMUNITY_QA.md#mac-source-development).
 
 Only opt in if you trust the `uber/ADR` repository, branch maintainers and GitHub
 Actions. This is **not a publisher signature**. ADR checks the latest successful

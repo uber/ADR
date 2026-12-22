@@ -4,17 +4,54 @@ This desktop is for the person using agents: recover useful work, understand
 installed tools, protect chosen files, and use credentials without putting
 their values in model requests. Test those jobs, not just component snapshots.
 
+## Mac source development
+
+Use a trusted `desktop-dev` checkout **on the Mac**, not a remote SSH shell.
+Leave the installed app alone. You need Python 3.11+, `uv` and the Xcode
+command-line tools to exercise synthetic hook setup. From the repo root:
+
+```sh
+cd Desktop
+uv run --locked --extra dev playwright install chromium  # once per browser version
+uv run --locked --extra dev python scripts/community_ui_lab.py --open --first-run
+```
+
+This opens the current checkout in a separate, disposable Chromium window.
+The yellow **Source lab** strip distinguishes it from installed ADR. Omit
+`--first-run` for the populated Advanced workspace. The two modes are separate:
+sample fixtures cannot be combined with first-run onboarding.
+
+- Edit `adr_desktop/web/` and refresh with **⌘R**. The local API serves assets
+  from disk, with caching disabled. No packing or relaunching `ADR.app`.
+- After a Python or Sensor change, close the lab window or press **Ctrl+C**
+  and rerun the command. Each run starts with a fresh profile. Source
+  changes are never pulled or executed automatically from a remote branch.
+- Run `uv run --locked --extra dev pytest -q` for backend tests or
+  `uv run --locked --extra dev python scripts/setup_ui_qa.py` for browser QA.
+  Swift menu-bar, updater and real macOS behavior still require a native build.
+
+The lab uses a temporary home, separate session cookie, synthetic agent
+installers, native fixtures and inert review processes. Background collectors
+are off. Live inventory scans, CLI trust checks, usage integration and public
+GitHub submissions are disabled. No real session or credential data is needed;
+do not enter it. The interactive window restricts page requests to the lab's
+loopback origin. This is a developer test harness, not a sandbox for untrusted code.
+
 ## Run a disposable UI lab
 
 From `Desktop/`:
 
 ```sh
-uv run python scripts/community_ui_lab.py \
-  --connection-file /tmp/adr-community-ui.json
+lab_dir=$(mktemp -d)
+uv run --locked --extra dev python scripts/community_ui_lab.py \
+  --connection-file "$lab_dir/connection.json"
 ```
 
-Choose a new connection-file path on each run. Open the printed one-use local
-URL using a browser MCP client, such as Playwright MCP. The lab runs the actual
+Use this alternative for browser automation. Choose a new connection-file
+path on each run. Read the private `url` from the file and open it within
+60 seconds using an isolated browser MCP client. Without `--open` or
+`--connection-file`, the one-use URL is printed instead. Don't share it.
+The lab runs the actual
 UI and API with sample conversations and inventory. Native credential entry,
 plugin-manager commands and opening OS Settings are replaced with synthetic
 implementations. Real agent settings, credential values, captured history and

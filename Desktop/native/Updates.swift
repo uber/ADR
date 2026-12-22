@@ -25,7 +25,9 @@ enum UpdateChannel: String {
     }
 }
 
+#if ADR_SPARKLE
 enum UpdateMode: String { case manual, notify, automatic }
+#endif
 
 // Only a fresh poll after staging may consume a click. Leave time for the native
 // bridge to reply, and don't carry an idle override across sleep or a service outage.
@@ -173,15 +175,16 @@ struct RestartRequest {
             issue = busy ? "Finish the open ADR task, then try again." : Self.restartBlocker(value)
             guard issue == nil else { return }
         } else {
-            guard readyBuild != nil, !busy, !popoverOpen else { return }
             #if ADR_SPARKLE
+            guard readyBuild != nil, !busy, !popoverOpen else { return }
             guard let updater = controller?.updater, updater.automaticallyChecksForUpdates,
                   updater.automaticallyDownloadsUpdates else { return }
-            #else
-            guard preview?.automatic == true else { return }
-            #endif
             let idle = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: UInt32.max)!)
             guard Self.safeToRestart(value, idle: idle) else { return }
+            #else
+            // A blocked or expired click never falls back to installing on idle.
+            return
+            #endif
         }
         #if ADR_SPARKLE
         guard let install else { return }

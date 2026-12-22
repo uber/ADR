@@ -306,7 +306,7 @@ class IntegrationEnrollment(IntegrationConsent):
     allow_agents: bool = Field(False, strict=True)
 
 
-def create_app(runtime) -> FastAPI:
+def create_app(runtime, *, session_cookie=COOKIE) -> FastAPI:
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     app.state.runtime = runtime
     web_dir = Path(__file__).parent / "web"
@@ -328,7 +328,7 @@ def create_app(runtime) -> FastAPI:
     def require_owner(request: Request):
         if runtime.is_owner(bearer(request)):
             return
-        csrf = runtime.session(request.cookies.get(COOKIE))
+        csrf = runtime.session(request.cookies.get(session_cookie))
         if not csrf:
             raise HTTPException(401, "Open ADR from the menu-bar app to reconnect")
         if request.method not in ("GET", "HEAD") and not secrets.compare_digest(
@@ -434,13 +434,13 @@ def create_app(runtime) -> FastAPI:
 
     @app.post("/api/auth/bootstrap")
     def bootstrap(body: Bootstrap, request: Request, response: Response):
-        session, csrf = runtime.consume_ticket(body.ticket, request.cookies.get(COOKIE))
-        response.set_cookie(COOKIE, session, httponly=True, samesite="strict", max_age=8 * 3600)
+        session, csrf = runtime.consume_ticket(body.ticket, request.cookies.get(session_cookie))
+        response.set_cookie(session_cookie, session, httponly=True, samesite="strict", max_age=8 * 3600)
         return {"csrf": csrf}
 
     @app.get("/api/auth/session")
     def current_session(request: Request):
-        csrf = runtime.session(request.cookies.get(COOKIE))
+        csrf = runtime.session(request.cookies.get(session_cookie))
         if not csrf:
             raise HTTPException(401, "Open ADR from the menu-bar app")
         return {"csrf": csrf}

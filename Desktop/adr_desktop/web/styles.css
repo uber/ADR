@@ -163,6 +163,7 @@ h4 { font-size: 11px; text-transform: uppercase; letter-spacing: .7px; color: va
 .local-note strong { display: block; font-size: 10px; color: var(--text); font-weight: 550; margin-bottom: 5px; }
 .local-note span { display: block; font-size: 9px; line-height: 1.6; }
 .workspace { margin-left: 228px; min-height: 100vh; }
+.source-lab { background: var(--amber-soft); color: var(--amber); text-align: center; font-size: 12px; font-weight: 600; line-height: 1.6; padding: 8px 14px; }
 .topbar {
   min-height: 70px; display: flex; align-items: center; justify-content: space-between; gap: 18px;
   padding: 12px 38px; border-bottom: 1px solid var(--line); background: var(--surface);

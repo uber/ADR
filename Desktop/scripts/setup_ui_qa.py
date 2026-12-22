@@ -487,13 +487,17 @@ def check_update_preferences(page, runtime, shots):
     expect(modal.get_by_label("Release channel")).to_have_count(0)
     expect(modal.locator('input[name="channel"]')).to_have_value("preview")
     expect(modal).to_contain_text("without GitHub sign-in")
-    modal.get_by_label("Updates", exact=True).select_option("automatic")
+    choices = modal.get_by_label("Updates", exact=True)
+    assert choices.locator("option").all_text_contents() == ["Manual", "Check and notify"]
+    choices.select_option("notify")
     page.screenshot(path=str(shots / "github-preview.png"))
     modal.get_by_role("button", name="Save preferences").click()
     expect(modal).to_have_count(0)
-    assert runtime.native.updates["mode"] == "automatic"
+    assert runtime.native.updates["mode"] == "notify"
     runtime.native.updates.pop("issue")
-    expect(page.get_by_text("after five idle minutes", exact=False)).to_be_visible(timeout=10000)
+    expect(page.get_by_text("This preview isn’t notarized", exact=False)).to_be_visible(timeout=10000)
+    expect(page.locator("#page")).not_to_contain_text("after five idle minutes")
+    assert runtime.native.calls.count("update_install") == 1
     install.scroll_into_view_if_needed()
     page.screenshot(path=str(shots / "update-and-restart.png"))
     with page.expect_response("**/api/native/updates/install") as response:

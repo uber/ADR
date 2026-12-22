@@ -88,6 +88,23 @@ enum NativeSelfTests {
     }
 
     private static func updatePolicy() throws {
+        #if !ADR_SPARKLE
+        let suite = "org.adr.Desktop.preview-test." + UUID().uuidString
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            throw ADRNativeError.rejected("missing_preview_test_defaults")
+        }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        try require(PreviewMode.load(defaults) == .manual)
+        try require(PreviewMode(rawValue: "automatic") == nil)
+        defaults.set("automatic", forKey: PreviewMode.key)
+        try require(PreviewMode.load(defaults) == .notify)
+        try require(defaults.string(forKey: PreviewMode.key) == "notify")
+        try require(PreviewMode.load(defaults) == .notify)
+        defaults.set("manual", forKey: PreviewMode.key)
+        try require(PreviewMode.load(defaults) == .manual)
+        defaults.set("unsupported", forKey: PreviewMode.key)
+        try require(PreviewMode.load(defaults) == .manual)
+        #endif
         #if ADR_SPARKLE
         // The Sparkle delegate methods are optional ObjC selectors. A typo could
         // otherwise silently disable channel validation or the idle-install gate.

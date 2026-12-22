@@ -51,7 +51,8 @@ a [one-time review](docs/SECURITY_REVIEWS.md). Sharing a de-identified
   Restart the agent, review trust, and use it normally. ADR shows recent hook
   activity without asking you to run a test or enabling capture.
 - **Updates** shows your current version. [Update preferences](docs/UPDATES.md)
-  offer optional public GitHub preview updates without a login or GitHub CLI.
+  offer optional hourly checks without a login or GitHub CLI. Previews only
+  download and install when you select **Update & Restart**.
   Signed distributions use a separate Sparkle channel.
 - **Security Center** on Overview links recent decisions to their source pages.
   **Preview recent matches** in the rule editor compares your proposed path with
@@ -353,6 +354,21 @@ effective bundle minimum follows the Python runtime used to build it. Check
 macOS 26. Release builds should use an intentionally selected deployment target.
 
 ## Headless/local development
+
+For **Mac UI and backend development** without replacing `ADR.app`, start the
+[disposable source lab](docs/COMMUNITY_QA.md#mac-source-development) from `Desktop/`:
+
+```sh
+uv run --locked --extra dev playwright install chromium  # once
+uv run --locked --extra dev python scripts/community_ui_lab.py --open --first-run
+```
+
+Omit `--first-run` for sample sessions. Refresh the browser for web edits;
+restart the lab for Python changes. The lab never updates the installed app.
+
+The regular headless server below uses your **real default profile** unless
+you pass the same separate `--state-dir` to both commands. Don't run it on a
+profile already in use by the menu-bar app.
 
 ```sh
 uv run adr-desktop serve
