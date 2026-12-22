@@ -57,6 +57,36 @@ def test_claude_native_and_python_use_closed_output_shapes(runtime, tool, fields
         assert set(replacement["file"]) == {"filePath", "content", "numLines", "startLine", "totalLines"}
 
 
+@pytest.mark.parametrize("tool", ["Glob", "Grep"])
+@pytest.mark.parametrize("stopped", [None, False, True], ids=["legacy", "completed", "interrupted"])
+def test_claude_search_results_with_optional_stop_marker(runtime, tool, stopped):
+    # SDK 0.3.355 adds stoppedByMessage to both search outputs. A partial
+    # result still needs checking; never copy the original fields into a rewrite.
+    guard = install_guard(runtime.state_dir)
+    output = {"filenames": ["example.txt"], "numFiles": 1}
+    if tool == "Glob":
+        output.update(durationMs=12, truncated=False)
+    else:
+        output.update(mode="content", content="ordinary text")
+    if stopped is not None:
+        output["stoppedByMessage"] = stopped
+    event = {"tool_name": tool, "tool_input": {"pattern": "example"}, "tool_response": output,
+             "hook_event_name": "PostToolUse", "session_id": "fixture"}
+    assert invoke(runtime, guard, "claude", event, "post") == {}
+
+    marker = "ghp_" + "a" * 36
+    if tool == "Glob":
+        output["filenames"] = [marker]
+    else:
+        output["content"] = marker
+    actual = invoke(runtime, guard, "claude", event, "post")
+    assert actual == hook_output(Decision("deny", marker, tool=tool, phase="post"), "claude")
+    replacement = actual["hookSpecificOutput"]["updatedToolOutput"]
+    assert replacement["filenames"] == [] and replacement["numFiles"] == 0
+    assert "stoppedByMessage" not in replacement
+    assert marker not in json.dumps(actual)
+
+
 def test_bad_claude_post_selector_cannot_echo_or_allow(runtime):
     guard = install_guard(runtime.state_dir)
     publish_target(runtime.state_dir, [sys.executable, "-c", "print('claude:unexpected')"])

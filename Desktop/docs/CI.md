@@ -187,8 +187,12 @@ This workflow does not change repository access rules or branch protection.
 `python3 scripts/check_hook_contracts.py` compares the current stable Codex JSON
 schemas and selected Claude Agent SDK / OpenCode v2 plugin TypeScript declarations
 with `scripts/hook_contracts.json`. It downloads public definitions only, verifies
-npm package integrity, and does not install or run upstream code. The initial
-baseline uses Codex 0.179.0, Claude Agent SDK 0.3.352 and `@opencode/plugin` 2.6.4.
+npm package integrity, and does not install or run upstream code. The reviewed
+baseline matches Codex 0.179.0, Claude Agent SDK 0.3.355 and `@opencode/plugin` 2.6.7.
+Compared with 0.3.352, Claude's `GlobOutput` and `GrepOutput` added only the optional
+`stoppedByMessage` boolean. ADR still checks interrupted results. Its replacements
+omit the flag rather than copying fields from the original result.
+
 A mismatch is a request for manual review, not proof of a breaking change. Review
 the named upstream declarations and update adapters and fixtures **before**
 refreshing a fingerprint. This does not replace native trust and live agent tests.

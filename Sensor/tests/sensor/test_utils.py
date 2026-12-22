@@ -1,7 +1,8 @@
 """Tests for ADR Sensor utility modules."""
 
-import pytest
 from datetime import datetime, timezone
+
+import pytest
 
 from adr_sensor.utils.string_utils import truncate_middle
 from adr_sensor.utils.timestamp_utils import (
