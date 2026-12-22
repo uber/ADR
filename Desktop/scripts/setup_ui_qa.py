@@ -180,19 +180,42 @@ def check_capture(page, runtime, shots):
         assert runtime.store.settings()["recording"] is True
     finally:
         page.unroute("**/api/collector/start")
-    # A parser can report a partial result with no top-level collector error.
+    # New housekeeping records stay out of the UI. A possible content gap
+    # belongs near history, not in the global service status.
+    runtime.collector._set(
+        phase="ready", diagnostics=[{"source": "claude", "status": "ok", "reasons": {"unknown_metadata": 7}}],
+    )
+    page.reload()
+    expect(page.get_by_role("heading", name="Local capture", exact=True)).to_be_visible()
+    expect(page.locator(".capture-warning, .history-notice")).to_have_count(0)
+    expect(page.locator("#app-status-label")).to_have_text("ADR is running")
     runtime.collector._set(
         phase="partial", error=None, last_scan=datetime.now(timezone.utc).isoformat(),
         diagnostics=[{"source": "codex", "status": "partial", "reasons": {
-            "unsupported_record_type": 2, "file_age_skipped": 8,
+            "unsupported_record_type": 2, "file_age_skipped": 8, "unknown_metadata": 7,
         }}],
     )
     page.reload()
     banner = page.locator(".capture-warning")
-    expect(banner).to_contain_text("Codex")
+    note = page.locator(".history-notice")
+    expect(note.locator("summary")).to_contain_text("Codex")
+    expect(banner).to_have_count(0)
+    page.locator('a[data-route="/sessions"]').click()
+    note.locator("summary").click()
+    expect(note).to_contain_text("Unrecognized record type (2)")
+    expect(note).not_to_contain_text("unknown_metadata")
+    expect(note).not_to_contain_text("file_age_skipped")
+    expect(page.locator("#app-status-label")).to_have_text("ADR is running")
+    search = page.locator("#session-search")
+    search.fill("unsent draft")
+    runtime.collector._set(phase="ready", diagnostics=[])
+    expect(note).to_have_count(0, timeout=10000)
+    expect(search).to_have_value("unsent draft")
     page.locator('a[data-route="/"]').click()
-    expect(banner).to_contain_text("Unrecognized record type (2)")
-    expect(banner).not_to_contain_text("file_age_skipped")
+    runtime.collector._set(phase="partial", diagnostics=[
+        {"source": "codex", "status": "partial", "reasons": {"file_read_error": 1}},
+    ])
+    expect(banner).to_contain_text("Device access", timeout=10000)
     expect(page.locator("#app-status-label")).to_have_text("Capture incomplete")
     page.screenshot(path=str(shots / "capture-warning.png"))
     runtime.collector._set(diagnostics=[

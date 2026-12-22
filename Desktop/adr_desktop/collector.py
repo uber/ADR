@@ -28,8 +28,8 @@ SOURCE_LABELS = {
     "antigravity": "Google Antigravity",
 }
 
-# Only present fixed Sensor reason codes. Missing sources, age filters and an
-# incomplete trailing record are expected skips, not capture errors.
+# Only present fixed Sensor reason codes. Expected skips and metadata-only
+# format changes stay in diagnostics, not user-facing warnings.
 CAPTURE_REASONS = {
     "file_read_error": "Could not read a log file",
     "file_stat_error": "Could not check a log file",
@@ -43,38 +43,65 @@ CAPTURE_REASONS = {
     "database_error": "Could not read the agent’s database",
     "parser_error": "Log parser failed",
 }
+HISTORY_REASONS = {"unsupported_record_type", "unsupported_content_block"}
+ACCESS_REASONS = {"file_stat_error", "file_read_error", "database_error"}
 
 
 class CollectionError(RuntimeError):
     """A content-free message intended for the local UI."""
 
 
-def capture_warning(status):
-    """One explanation for the menu, Overview and settings. Counts are issues, not lost sessions."""
+def capture_feedback(status):
+    """Return (app warning, local history note). A mixed scan keeps its most serious issue."""
     if status["phase"] not in ("partial", "error"):
-        return None
+        return None, None
     details = []
+    codes = set()
+    history_only = status["phase"] == "partial" and not status["error"]
     if status["phase"] == "partial":
         for item in status["diagnostics"]:
             if item.get("status") not in ("partial", "failed"):
                 continue
             reasons = item.get("reasons", {})
             problems = []
+            if item["status"] == "failed":
+                history_only = False
             for code, description in CAPTURE_REASONS.items():
                 count = reasons.get(code)
                 if type(count) is int and count > 0:
+                    codes.add(code)
                     problems.append(f"{description} ({count})")
+            if not problems:
+                history_only = False
             details.append({
                 "source": SOURCE_LABELS.get(item.get("source"), "ADR Sensor"),
                 "status": item["status"],
                 "reason": " · ".join(problems) or "No further diagnostic information",
             })
+    if history_only and codes and codes <= HISTORY_REASONS:
+        return None, {
+            "title": "Some messages or tool calls may be missing",
+            "details": details,
+            "timestamp": status["last_scan"],
+        }
+    steps = []
+    if codes & ACCESS_REASONS:
+        steps.append("Check access to the agent’s logs in Setup & settings → Advanced → Device access.")
+    if codes - ACCESS_REASONS:
+        steps.append("Check for ADR updates. Use the agent’s own history for missing activity.")
+    if status["phase"] == "error":
+        steps.append("If this continues, restart the local service from ADR’s menu.")
+    if status.get("history_full"):
+        steps.append("Review stored history in Setup & settings → Advanced → App & local data.")
+    if not steps:
+        steps.append("Check the original agent history for skipped sessions.")
     return {
         "title": "Capture failed" if status["phase"] == "error" else "Capture incomplete",
         "details": details,
         "message": status["error"],
         "timestamp": status["last_scan"],
-    }
+        "guidance": " ".join(steps),
+    }, None
 
 
 def capture_worker(destination: Path, history_days: int) -> int:
@@ -148,6 +175,7 @@ class Collector:
             "error": None,
             "diagnostics": [],
             "warning": None,
+            "history_notice": None,
             "new_snapshots": 0,
             "inventory_phase": "idle",
         }
@@ -159,15 +187,18 @@ class Collector:
     def status(self):
         with self.status_lock:
             recording = self.store.settings()["recording"]
-            warning = self.state["warning"] if recording else None
-            return {**self.state, "recording": recording, "warning": warning}
+            return {
+                **self.state, "recording": recording,
+                "warning": self.state["warning"] if recording else None,
+                "history_notice": self.state["history_notice"] if recording else None,
+            }
 
     def _set(self, **changes):
         with self.status_lock:
             self.state.update(changes)
             # Don't lose the explanation when the user opens Insights during a retry.
             if self.state["phase"] != "collecting":
-                self.state["warning"] = capture_warning(self.state)
+                self.state["warning"], self.state["history_notice"] = capture_feedback(self.state)
 
     def _worker(self, arguments: list[str], timeout: int):
         process = subprocess.Popen(
@@ -200,7 +231,7 @@ class Collector:
     def scan(self):
         if not self.capture_lock.acquire(blocking=False):
             return
-        self._set(phase="collecting", error=None, diagnostics=[], last_scan=utcnow())
+        self._set(phase="collecting", error=None, diagnostics=[], history_full=False, last_scan=utcnow())
         try:
             staging = self.state_dir / "staging"
             staging.mkdir(exist_ok=True, mode=0o700)
@@ -256,6 +287,7 @@ class Collector:
                     phase="partial" if partial else "ready",
                     error=" ".join(skipped) or None,
                     diagnostics=diagnostics,
+                    history_full=bool(full),
                     new_snapshots=changed,
                     last_success=utcnow(),
                 )

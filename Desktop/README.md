@@ -106,6 +106,13 @@ The existing collectors' filtering and any upstream omissions still apply.
 There is an explicit 8 MiB per-session limit and a 1 GiB local store limit;
 refused records surface as partial collection, not a successful empty scan.
 
+Capture notices are separate from agent protection. Unfamiliar Claude Code
+bookkeeping with only recognized metadata fields is counted in Sensor diagnostics
+without an alert. If an otherwise usable scan encounters a possible new message
+or tool format, **Sessions** and **Setup & settings → Local capture** show an
+expandable note. Failed sources, unreadable logs, malformed records, and skipped
+sessions still show a warning with next steps. A clean scan clears the notice.
+
 ### Security reviews
 
 - **Review now** launches a bounded, read-only review of a selected captured

@@ -77,7 +77,9 @@ def health_record(
         "stage": stage if isinstance(stage, str) and stage in DIAGNOSTIC_STAGES else "startup",
         "status": status,
         "suspected_schema_drift": any(
-            count and reason in {"unsupported_schema", "unsupported_record_type", "unsupported_content_block"}
+            count and reason in {
+                "unknown_metadata", "unsupported_schema", "unsupported_record_type", "unsupported_content_block",
+            }
             for reason, count in safe_reasons.items()
         ),
         "counts": safe_counts,

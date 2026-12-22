@@ -57,6 +57,8 @@ def _observer(tmp_path, parser):
         ({"input_missing": 1}, "no_input", False),
         ({"file_age_skipped": 4}, "empty", False),
         ({"incomplete_record": 1}, "empty", False),
+        ({"unknown_metadata": 1}, "empty", True),
+        ({"unknown_metadata": 2, "record_decode_error": 1}, "failed", True),
         ({"record_decode_error": 2}, "failed", False),
         ({"unsupported_schema": 1}, "failed", True),
     ],
@@ -91,6 +93,16 @@ def test_parser_counts_are_written_when_no_session_survives(tmp_path):
     assert record["status"] == "failed"
     assert observer.has_errors
     assert json.loads((tmp_path / "error.log").read_text()) == record
+
+
+def test_metadata_drift_is_available_to_maintainers_without_failing_capture(tmp_path):
+    observer = _observer(tmp_path, _Parser([_event()], reason="unknown_metadata"))
+    observer.ingest_all("claude")
+    record = json.loads((tmp_path / "diagnostics.jsonl").read_text())
+    assert record["reasons"] == {"unknown_metadata": 4}
+    assert record["status"] == "ok" and record["suspected_schema_drift"]
+    assert not observer.has_errors
+    assert not (tmp_path / "error.log").exists()
 
 
 def test_partial_capture_preserves_payload_and_resets_counters_between_runs(tmp_path):

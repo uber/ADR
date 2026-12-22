@@ -26,7 +26,9 @@ class BaseParser(ABC):
 
     # Closed vocabulary keeps diagnostic size bounded and prevents input content
     # (paths, exception messages, record types, or credentials) becoming labels.
-    EXPECTED_DIAGNOSTIC_CODES = frozenset({"input_missing", "file_age_skipped", "incomplete_record"})
+    EXPECTED_DIAGNOSTIC_CODES = frozenset(
+        {"input_missing", "file_age_skipped", "incomplete_record", "unknown_metadata"}
+    )
     DIAGNOSTIC_CODES = EXPECTED_DIAGNOSTIC_CODES | frozenset(
         {
             "file_read_error",

@@ -521,6 +521,14 @@ tail are expected skips, not errors. `suspected_schema_drift` is a triage hint f
 explicitly unsupported record/content/schema shapes, not proof of an upstream
 format change. Generic corruption is reported separately.
 
+Claude Code routing records (`api-request-route`) and tool start markers
+(`call-started`) are validated as bookkeeping, not replayed as messages or
+tool calls. For an unfamiliar kind containing only recognized envelope fields,
+`unknown_metadata` counts the record and sets `suspected_schema_drift` without
+failing the scan. The type name and field values do not become diagnostic labels.
+Unrecognized payload fields, including possible messages and tool data, still
+produce `unsupported_record_type`. Invalid known records remain reportable.
+
 All ten parsers report observed recovery failures, but coverage is not exhaustive:
 some optional metadata/timestamp fallbacks, unknown record kinds, and compressed
 DSH tail recovery are not classified. Counts describe observed recovery operations,

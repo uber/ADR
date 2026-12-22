@@ -190,7 +190,39 @@ def test_request_snapshots_and_bookkeeping_do_not_duplicate_conversation(tmp_pat
     assert parser.get_diagnostics() == {}
 
 
+def test_request_route_and_call_start_preserve_only_the_transcript_call(tmp_path):
+    records = [
+        _record("check once"),
+        {"type": "api-request-route", "sessionId": "synthetic-session", "provider": "example", "credential": CANARY},
+        {
+            "type": "call-started",
+            "sessionId": "synthetic-session",
+            "timestamp": "2026-09-19T10:00:01.000Z",
+            "toolUseId": "call",
+            "name": "Read",
+            "input": {"file_path": CANARY},
+            "promptUuid": "prompt",
+            "lastRowUuid": "row",
+        },
+        _record([{"type": "tool_use", "id": "call", "name": "Read", "input": {}}], type="assistant"),
+        _record([{"type": "tool_result", "tool_use_id": "call", "content": "done"}]),
+    ]
+    parser, entries = _parse(tmp_path, "\n".join(map(json.dumps, records)) + "\n")
+    assert len(entries) == 1
+    assert entries[0].session_context["event_count"] == len(records)
+    history = entries[0].chat_history
+    assert [message.role for message in history] == ["user", "assistant"]
+    assert len(history[1].tools) == 1
+    assert history[1].tools[0].result == "done"
+    assert CANARY not in json.dumps(entries[0].to_dict())
+    assert parser.get_diagnostics() == {}
+
+
 @pytest.mark.parametrize("record", [
+    {"type": "api-request-route", "provider": "example", "credential": {}},
+    {"type": "api-request-route", "provider": None, "credential": "example"},
+    {"type": "call-started", "name": "Read", "input": {}, "toolUseId": ""},
+    {"type": "call-started", "name": "Read", "input": [], "toolUseId": "call"},
     {"type": "api-request-blob", "hash": "blob", "message": None},
     {"type": "api-request", "shapeHash": "shape", "tail": [None], "params": {}},
     {"type": "api-request-shape", "shapeHash": "shape", "shape": []},
@@ -216,6 +248,40 @@ def test_unknown_kinds_use_fixed_labels_without_changing_known_content(tmp_path)
     assert [message.content for message in entries[0].chat_history] == [CANARY]
     assert parser.get_diagnostics() == {"unsupported_record_type": 1, "unsupported_content_block": 1}
     assert CANARY not in json.dumps(parser.get_diagnostics())
+
+
+def test_unfamiliar_envelope_only_records_are_counted_without_replaying_or_logging_them(tmp_path):
+    records = [
+        {"type": "new-marker-" + CANARY, "parentUuid": None, "isSidechain": False},
+        {"type": "new-route", "sessionId": "synthetic-session", "requestId": CANARY, "version": "test"},
+        _record("still visible"),
+    ]
+    parser, entries = _parse(tmp_path, "\n".join(map(json.dumps, records)) + "\n")
+    assert parser.get_diagnostics() == {"unknown_metadata": 2}
+    assert [message.content for message in entries[0].chat_history] == ["still visible"]
+    assert CANARY not in json.dumps([entries[0].to_dict(), parser.get_diagnostics()])
+
+
+@pytest.mark.parametrize("extra", [
+    {"text": CANARY}, {"message": {"content": CANARY}}, {"content": []},
+    {"input": {}}, {"toolUseId": "call"}, {"result": None}, {"payload": {"prompt": CANARY}},
+    {"futureField": CANARY}, {"version": {"content": CANARY}},
+])
+def test_unfamiliar_envelopes_with_possible_payloads_remain_reportable(tmp_path, extra):
+    records = [{"type": "future", "sessionId": "synthetic-session", **extra}, _record("still visible")]
+    parser, entries = _parse(tmp_path, "\n".join(map(json.dumps, records)) + "\n")
+    assert parser.get_diagnostics() == {"unsupported_record_type": 1}
+    assert CANARY not in json.dumps([entries[0].to_dict(), parser.get_diagnostics()])
+
+
+def test_unfamiliar_envelopes_do_not_mask_broken_session_or_timestamp(tmp_path):
+    records = [
+        {"type": "marker", "sessionId": ""},
+        {"type": "marker", "sessionId": "synthetic-session", "timestamp": "not-a-date"},
+    ]
+    parser, entries = _parse(tmp_path, "\n".join(map(json.dumps, records)) + "\n")
+    assert entries == []
+    assert parser.get_diagnostics() == {"unknown_metadata": 2, "record_shape_error": 1, "invalid_timestamp": 1}
 
 
 def test_invalid_blocks_and_tool_identifiers_keep_valid_call_and_result(tmp_path):

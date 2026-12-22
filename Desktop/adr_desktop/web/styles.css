@@ -241,6 +241,9 @@ main#page { padding: 34px 38px 50px; max-width: 1510px; margin: 0 auto; }
 .protection-summary .icon { width: 16px; height: 16px; }
 .quiet-agents + .protection-summary { margin-top: 8px; }
 .setup-status-row + .capture-warning { margin: 16px 0 0; }
+.history-notice { color: var(--muted); font-size: 12px; line-height: 1.6; margin-top: 12px; }
+.history-notice summary { cursor: pointer; }
+.history-notice p { margin: 6px 0 0 16px; }
 .capability-list { margin-top: 14px; }
 .capability-link { display: grid; grid-template-columns: 22px minmax(0, 1fr) 16px; align-items: center; gap: 14px; padding: 16px 4px; color: var(--text); }
 .capability-link + .capability-link { border-top: 1px solid var(--line); }

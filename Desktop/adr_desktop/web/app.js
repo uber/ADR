@@ -245,6 +245,9 @@ function updateChrome() {
   if (label) label.textContent = !online ? "App connection lost" : captureWarning ? captureWarning.title : "ADR is running";
   document.querySelector(".status-dot")?.classList.toggle("offline", !online);
   document.querySelector(".status-dot")?.classList.toggle("warning", Boolean(captureWarning));
+  // Refresh the history note independently so a scan never resets a search draft.
+  const historyNote = document.querySelector("#session-capture-notice");
+  if (historyNote) updateHistoryNote(historyNote, state.status.collector.history_notice);
   const active = state.status.hooks.filter(activeAgent);
   const fallback = state.status.hooks.some(connectedAgent) ? "Manage agents" : "Set up agents";
   const agents = document.querySelector("#configured-agents");
@@ -482,6 +485,24 @@ function securityCenter(data) {
       ...events.sort(([a], [b]) => b.timestamp.localeCompare(a.timestamp)).map(([event, route, symbol, label]) =>
         capabilityLink(label, route, symbol, [event.harness && sourceName(event.harness), time(event.timestamp)].filter(Boolean).join(" · ")))));
 }
+function updateHistoryNote(container, notice) {
+  const signature = JSON.stringify(notice?.details || []);
+  if (container.dataset.notice === signature) return;
+  container.dataset.notice = signature;
+  container.hidden = !notice;
+  container.replaceChildren();
+  if (!notice) return;
+  const sources = notice.details.map(item => item.source).join(", ");
+  container.append(el("details", { class: "history-notice", "data-view-key": "history-notice" },
+    el("summary", {}, `${sources}: ${notice.title}`),
+    ...notice.details.map(item => el("p", {}, `${item.source} — ${item.reason}`)),
+    el("p", {}, "Check the agent’s original history for missing activity. File protection is unaffected.")));
+}
+function historyNote(collector, id) {
+  const container = el("div", { id });
+  updateHistoryNote(container, collector.history_notice);
+  return container;
+}
 function captureBanner(collector) {
   const warning = collector.warning;
   if (!warning) return null;
@@ -491,8 +512,9 @@ function captureBanner(collector) {
       warning.message && el("p", {}, warning.message),
       ...warning.details.map(item => el("p", {}, el("b", {}, item.source),
         item.status === "failed" ? " — Capture failed: " : " — Partial capture: ", item.reason)),
-      el("p", {}, "This affects local history, not file protection. ",
-        collector.phase === "collecting" ? "ADR is retrying now." : "ADR will retry on the next scheduled capture.")));
+      el("p", {}, warning.guidance),
+      el("p", {}, "File protection is unaffected. ",
+        collector.phase === "collecting" ? "ADR is retrying now." : "ADR will retry automatically.")));
 }
 async function overview() {
   const data = await api("/overview"), totals = data.totals;
@@ -725,6 +747,7 @@ async function sessionsPage() {
     el("header", { class: "sessions-heading" }, el("div", {}, el("h1", {}, "Sessions"),
       el("p", {}, "Pick up the thread. Find the useful answer, whichever agent you used.")),
     el("span", { class: "sessions-private-note" }, icon("lock"), "Captured on this device")),
+    historyNote(state.status.collector, "session-capture-notice"),
     form,
     chips.length > 0 && el("div", { class: "session-active-filters", "aria-label": "Applied filters" },
       ...chips, button("Clear all", clearAll, { variant: "quiet" })),
@@ -2848,7 +2871,7 @@ async function settingsPage() {
         button(collector.recording ? "Pause local capture" : "Start local capture", toggleCapture,
           { id: "setup-capture-toggle", symbol: collector.recording ? "pause" : "play",
             "data-capture-toggle": "local", disabled: state.capturePending })),
-      captureBanner(collector)),
+      captureBanner(collector), historyNote(collector, "settings-capture-notice")),
     updateSettings(updates),
     advanced,
   ];
@@ -2978,6 +3001,7 @@ async function boot() {
           old.collector.recording !== state.status.collector.recording ||
           old.collector.phase !== state.status.collector.phase ||
           (["/", "/settings"].includes(state.route) && JSON.stringify(old.collector.warning) !== JSON.stringify(state.status.collector.warning)) ||
+          (state.route === "/settings" && JSON.stringify(old.collector.history_notice) !== JSON.stringify(state.status.collector.history_notice)) ||
           old.collector.inventory_phase !== state.status.collector.inventory_phase ||
           hookConnectionState(old.hooks) !== hookConnectionState(state.status.hooks) ||
           JSON.stringify(old.protection) !== JSON.stringify(state.status.protection) ||

@@ -51,8 +51,34 @@ _METADATA_RECORD_TYPES = frozenset(
         "api-request-shape",
         "api-request-blob",
         "api-request",
+        "api-request-route",
+        "call-started",
     }
 )
+# Only classify unfamiliar kinds as bookkeeping when *all* fields are known
+# envelope attributes. A new payload field may be a turn, even without "message".
+_ENVELOPE_STRINGS = frozenset({
+    "type", "sessionId", "agentId", "uuid", "parentUuid", "promptUuid", "lastRowUuid",
+    "requestId", "version", "cwd", "gitBranch", "userType", "entrypoint", "provider",
+    "model", "mode", "permissionMode", "slug",
+})
+
+
+def _metadata_only(record: Dict[str, Any]) -> bool:
+    if not record["type"].strip():
+        return False
+    for key, value in record.items():
+        if key == "parentUuid" and value is None:
+            continue
+        if key == "isSidechain" and isinstance(value, bool):
+            continue
+        if key == "timestamp" and type(value) in (str, int, float):
+            continue
+        if key not in _ENVELOPE_STRINGS or not isinstance(value, str):
+            return False
+    return True
+
+
 _KNOWN_CONTENT_TYPES = frozenset(
     {
         "text",
@@ -244,6 +270,15 @@ class ClaudeParser(BaseParser):
                 return isinstance(tools, list) and all(isinstance(tool, str) for tool in tools)
             case "cost-state":
                 return isinstance(record.get("modelUsage"), dict)
+            case "api-request-route":
+                return isinstance(record.get("provider"), str) and isinstance(record.get("credential"), str)
+            case "call-started":
+                return (
+                    isinstance(record.get("toolUseId"), str)
+                    and bool(record["toolUseId"])
+                    and isinstance(record.get("name"), str)
+                    and isinstance(record.get("input"), dict)
+                )
             case "api-request-shape":
                 return isinstance(record.get("shapeHash"), str) and isinstance(record.get("shape"), dict)
             case "api-request-blob":
@@ -282,7 +317,8 @@ class ClaudeParser(BaseParser):
                             self.record_diagnostic("record_shape_error")
                             continue
                         if isinstance(msg_type, str) and msg_type not in ("user", "assistant") and not is_metadata:
-                            self.record_diagnostic("unsupported_record_type")
+                            is_metadata = _metadata_only(obj)
+                            self.record_diagnostic("unknown_metadata" if is_metadata else "unsupported_record_type")
                         session_id = obj.get("sessionId")
                         if not isinstance(session_id, str) or not session_id:
                             if not is_metadata or "sessionId" in obj:

@@ -91,6 +91,9 @@ def test_real_parser_diagnostics_through_desktop_capture(runtime, tmp_path, monk
     records = [
         {"type": "user", "sessionId": "synthetic", "message": message},
         {"type": "api-request-blob", "sessionId": "synthetic", "hash": "copy", "message": message},
+        {"type": "api-request-route", "sessionId": "synthetic", "provider": "test", "credential": "canary"},
+        {"type": "call-started", "sessionId": "synthetic", "toolUseId": "test", "name": "Read", "input": {}},
+        {"type": "future-marker", "sessionId": "synthetic", "uuid": "synthetic-marker"},
     ]
     transcript.write_text("".join(json.dumps(record) + "\n" for record in records))
     catalog = observer.codex_parser.codex_home / "state_5.sqlite"
@@ -103,13 +106,22 @@ def test_real_parser_diagnostics_through_desktop_capture(runtime, tmp_path, monk
     runtime.collector.resume()
     runtime.collector.scan()
     status = runtime.status()["collector"]
-    assert status["phase"] == "ready" and status["warning"] is None
+    assert status["phase"] == "ready" and status["warning"] is None and status["history_notice"] is None
+    assert status["diagnostics"][0]["reasons"] == {"unknown_metadata": 1}
+    assert status["diagnostics"][0]["suspected_schema_drift"]
     assert status["diagnostics"][1]["reasons"]["file_age_skipped"] == 1
     session = runtime.store.sessions()["items"][0]
     assert len(runtime.store.session(session["id"])["payload"]["chat_history"]) == 1
 
     with transcript.open("a") as stream:
-        stream.write('{"type":"unrecognized","sessionId":"synthetic"}\n')
+        stream.write('{"type":"unrecognized","sessionId":"synthetic","text":"possible message"}\n')
+    runtime.collector.scan()
+    status = runtime.status()["collector"]
+    assert status["phase"] == "partial" and status["warning"] is None
+    assert status["history_notice"]["details"] == [
+        {"source": "Claude Code", "status": "partial", "reason": "Unrecognized record type (1)"},
+    ]
+    assert "canary" not in json.dumps(status)
     with sqlite3.connect(catalog) as db:
         db.execute("INSERT INTO threads VALUES ('new', 'recent.jsonl', ?)", (int(now.timestamp()),))
     runtime.collector.scan()
@@ -118,6 +130,48 @@ def test_real_parser_diagnostics_through_desktop_capture(runtime, tmp_path, monk
         ("Claude Code", "Unrecognized record type (1)"),
         ("Codex", "Could not check a log file (1)"),
     ]
+    assert runtime.status()["collector"]["history_notice"] is None
+
+
+@pytest.mark.parametrize("reason", ["unsupported_record_type", "unsupported_content_block"])
+def test_history_only_notes_do_not_hide_a_failed_source_or_persist_after_recovery(runtime, reason):
+    from adr_sensor.diagnostics import health_record
+
+    collector = runtime.collector
+    collector.resume()
+    reasons = {reason: 1, "unknown_metadata": 10}
+    partial = health_record("claude", "parse", counts={"events_emitted": 1}, reasons=reasons)
+    collector._set(phase="partial", diagnostics=[partial])
+    note = collector.status()["history_notice"]
+    assert note and collector.status()["warning"] is None
+    collector._set(phase="collecting", diagnostics=[])
+    assert collector.status()["history_notice"] == note
+    collector._set(phase="ready")
+    assert collector.status()["history_notice"] is None
+    collector._set(phase="partial", diagnostics=[health_record("claude", "parse", reasons=reasons)])
+    assert "Check for ADR updates" in collector.status()["warning"]["guidance"]
+    assert collector.status()["history_notice"] is None
+    collector._set(phase="partial", diagnostics=[partial], error="Skipped session")
+    assert collector.status()["warning"]["message"] == "Skipped session"
+    collector._set(phase="partial", diagnostics=[partial], error=None)
+    collector.pause()
+    assert collector.status()["warning"] is None and collector.status()["history_notice"] is None
+
+
+@pytest.mark.parametrize("reason", ["record_decode_error", "record_shape_error", "parser_error"])
+def test_real_parse_errors_are_not_metadata(runtime, reason):
+    from adr_sensor.diagnostics import health_record
+
+    collector = runtime.collector
+    collector.resume()
+    item = health_record("claude", "parse", counts={"events_emitted": 1}, reasons={
+        "unknown_metadata": 4, reason: 1,
+    })
+    collector._set(phase="partial", diagnostics=[item])
+    assert collector.status()["history_notice"] is None
+    warning = collector.status()["warning"]
+    assert "Check for ADR updates" in warning["guidance"]
+    assert "unknown_metadata" not in json.dumps(warning)
 
 
 def test_partial_scan_explains_sensor_diagnostics_without_a_top_level_error(runtime, monkeypatch):
@@ -145,6 +199,10 @@ def test_partial_scan_explains_sensor_diagnostics_without_a_top_level_error(runt
     assert status["phase"] == "partial" and status["error"] is None
     assert status["warning"] == {
         "title": "Capture incomplete", "timestamp": status["last_scan"], "message": None,
+        "guidance": (
+            "Check access to the agent’s logs in Setup & settings → Advanced → Device access. "
+            "Check for ADR updates. Use the agent’s own history for missing activity."
+        ),
         "details": [
             {"source": "Codex", "status": "partial", "reason": "Unrecognized record type (3)"},
             {"source": "Google Antigravity", "status": "failed", "reason": "Could not read a log file (1)"},
@@ -165,6 +223,7 @@ def test_failed_capture_does_not_repeat_old_diagnostics_or_report_them_when_paus
     collector.scan()
     warning = collector.status()["warning"]
     assert warning["title"] == "Capture failed" and warning["details"] == []
+    assert "restart the local service" in warning["guidance"]
     assert "private details" not in str(warning)
     collector.pause()
     assert collector.status()["warning"] is None
@@ -190,6 +249,7 @@ def test_skipped_session_reasons_are_distinct(runtime, monkeypatch):
     collector.scan()
     warning = collector.status()["warning"]
     assert warning["title"] == "Capture incomplete"
+    assert "App & local data" in warning["guidance"]
     assert warning["message"] == (
         "1 session skipped: over the 8 MiB session limit. 1 session skipped: invalid session data. "
         "1 session skipped: local history reached its 1 GiB limit."
